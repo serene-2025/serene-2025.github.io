@@ -16472,12 +16472,12 @@ async function updateAllUserProfiles() {
                             <span class="bg-violet-100 text-violet-600 p-2.5 rounded-2xl shadow-sm"><i data-lucide="scan-line" class="w-8 h-8"></i></span>
                             Scan คูปอง
                         </h1>
-                        <p class="text-sm text-slate-500 mt-2 ml-1 font-medium">พนักงานหน้าร้านกรอกโค้ดเพื่อยืนยันการใช้</p>
+                        <p class="text-sm text-slate-500 mt-2 ml-1 font-medium">พนักงานหน้าร้านสแกน/กรอกโค้ดเพื่อยืนยันการใช้ — คูปองแต้ม (CP…) หรือรหัสรับของวงล้อของขวัญ (WH…)</p>
                     </div>
                     <div class="glass rounded-3xl p-8 shadow-sm text-center">
                         <i data-lucide="qr-code" class="w-24 h-24 mx-auto text-violet-400 mb-4"></i>
                         <label class="block text-sm font-bold text-slate-700 mb-2">กรอกโค้ดคูปอง</label>
-                        <input id="coupon-code-input" type="text" placeholder="CPXXXXXXXXXX" maxlength="20" class="w-full rounded-2xl border-2 border-slate-200 px-4 py-4 text-xl font-mono font-bold text-center focus:ring-4 focus:ring-violet-200 focus:border-violet-400 outline-none tracking-wider uppercase">
+                        <input id="coupon-code-input" type="text" placeholder="CPXXXXXXXXXX หรือ WHXXXXXXXX" maxlength="20" class="w-full rounded-2xl border-2 border-slate-200 px-4 py-4 text-xl font-mono font-bold text-center focus:ring-4 focus:ring-violet-200 focus:border-violet-400 outline-none tracking-wider uppercase">
                         <button onclick="verifyCoupon()" id="verify-btn" class="w-full mt-4 py-4 bg-violet-500 hover:bg-violet-600 text-white rounded-2xl font-bold shadow-lg shadow-violet-200 flex items-center justify-center gap-2"><i data-lucide="check-circle" class="w-5 h-5"></i> ตรวจสอบและใช้คูปอง</button>
                         <div id="verify-result" class="mt-5"></div>
                     </div>
@@ -16493,6 +16493,24 @@ async function updateAllUserProfiles() {
             if (!code) return showToast('กรุณากรอกโค้ด', 'warning');
             setBtnLoading(btn, true);
             try {
+                // 🎡 รหัสรับของวงล้อของขวัญ (WH + 8 ตัว) → ตัดสิทธิ์/จ่ายของผ่าน API แอดมิน (ใช้ได้ครั้งเดียว)
+                if (/^WH[A-Z0-9]{8}$/.test(code.replace(/[^A-Z0-9]/g, ''))) {
+                    const wr = await fetch(`${API_BASE_URL}/api/admin/audience/wheel_admin_scan`, {
+                        method: 'POST', headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ code: code.replace(/[^A-Z0-9]/g, ''), confirm: true })
+                    });
+                    const wd = await wr.json().catch(() => ({}));
+                    const it = wd.item || {};
+                    const info = it.prize ? `<div class="text-sm text-slate-700 font-bold mt-1">${escapeHtml((it.prize.emoji || '🎁') + ' ' + (it.prize.name || ''))}</div><div class="text-xs text-slate-500 mt-1">บ้านเลขที่ ${escapeHtml(it.house_no || '—')}${it.soi ? ' ซอย ' + escapeHtml(it.soi) : ''} · ${escapeHtml(it.user_name || '')}</div>` : '';
+                    if (!wr.ok) {
+                        const used = wd.code === 'already_claimed';
+                        result.innerHTML = `<div class="bg-rose-50 border-2 border-rose-200 rounded-2xl p-5"><div class="text-4xl mb-2">${used ? '⛔' : '❌'}</div><div class="font-bold text-rose-600 text-lg">${escapeHtml(wd.error || 'ตรวจสอบรหัสไม่สำเร็จ')}</div>${info}${used && it.claimed_by ? `<div class="text-xs text-slate-400 mt-1">จ่ายโดย ${escapeHtml(it.claimed_by)}</div>` : ''}</div>`;
+                    } else {
+                        result.innerHTML = `<div class="bg-emerald-50 border-2 border-emerald-200 rounded-2xl p-5"><div class="text-4xl mb-2">✅</div><div class="font-bold text-emerald-600 text-lg mb-1">จ่ายของขวัญวงล้อสำเร็จ!</div>${info}</div>`;
+                        document.getElementById('coupon-code-input').value = '';
+                    }
+                    return;
+                }
                 const res = await fetch(`${API_BASE_URL}/api/crm/verifyCoupon`, {
                     method: 'POST', headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ code, staffId: 'admin-panel' })
