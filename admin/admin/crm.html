@@ -105,6 +105,14 @@
         @keyframes kcTileBlink { 0%,100% { background-color: #dc2626; box-shadow: 0 0 0 0 rgba(220,38,38,.6); } 50% { background-color: #991b1b; box-shadow: 0 0 0 9px rgba(220,38,38,0); } }
         .glass-card.kc-tile-blocked { background: #dc2626; border-color: #b91c1c; animation: kcTileBlink 1.1s ease-in-out infinite; }
         @media (prefers-reduced-motion: reduce) { .glass-card.kc-tile-blocked { animation: none; } }
+        /* 🎡 วงล้อของขวัญ: ตัววงล้อหมุนด้วย JS (ไม่ใช้ transition) · ผู้ที่ตั้งค่าลดการเคลื่อนไหวจะไม่มีคอนเฟตติ/แอนิเมชันเด้ง */
+        .wh-rotor { will-change: transform; transform-origin: 50% 50%; }
+        .wh-confetti { position: fixed; inset: 0; pointer-events: none; overflow: hidden; z-index: 70; }
+        .wh-confetti i { position: absolute; top: -16px; width: 8px; height: 13px; border-radius: 2px; animation: whFall 2.8s ease-in forwards; }
+        @keyframes whFall { from { transform: translate3d(0, 0, 0) rotate(0deg); opacity: 1; } to { transform: translate3d(var(--dx, 0px), 105vh, 0) rotate(var(--rot, 540deg)); opacity: .85; } }
+        @keyframes whPop { 0% { transform: scale(.92); opacity: 0; } 60% { transform: scale(1.03); opacity: 1; } 100% { transform: scale(1); } }
+        .wh-pop { animation: whPop .5s ease-out both; }
+        @media (prefers-reduced-motion: reduce) { .wh-confetti { display: none; } .wh-pop { animation: none; } }
         @keyframes slideUp { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: translateY(0); } }
 
         /* ─── RFID Flip Card ──────────────────────────────────────── */
@@ -373,6 +381,10 @@
                             <span class="text-xs font-bold text-slate-700">โหวต AGM</span>
                             <span v-if="agmEventsList.filter(e => e.can_vote && e.my_voted_count < e.total_agendas).length > 0" class="absolute top-2 right-2 min-w-[20px] h-5 px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center">{{ agmEventsList.filter(e => e.can_vote && e.my_voted_count < e.total_agendas).length }}</span>
                         </button>
+                        <button v-if="tShow('gift_wheel', sec)" :style="tOrd('gift_wheel', sec)" @click="currentTab = 'wheel'" data-testid="home-wheel-tile" class="glass-card p-4 flex flex-col items-center gap-2 hover:shadow-md transition-all active:scale-95 relative">
+                            <div class="w-12 h-12 rounded-full bg-rose-100 text-rose-600 flex items-center justify-center text-lg"><i class="fa-solid fa-gifts"></i></div>
+                            <span class="text-xs font-bold text-slate-700">วงล้อของขวัญ</span>
+                        </button>
                         <button v-if="tShow('payments', sec)" :style="tOrd('payments', sec)" @click="openPayments" class="glass-card p-4 flex flex-col items-center gap-2 hover:shadow-md transition-all active:scale-95 relative">
                             <div class="w-12 h-12 rounded-full bg-amber-100 text-amber-600 flex items-center justify-center text-lg"><i class="fa-solid fa-house-chimney"></i></div>
                             <span class="text-xs font-bold text-slate-700">ค่าส่วนกลาง</span>
@@ -506,6 +518,12 @@
                            class="glass-card p-4 flex flex-col items-center gap-2 hover:shadow-md transition-all active:scale-95 border border-dashed border-slate-300">
                             <div class="w-12 h-12 rounded-full flex items-center justify-center text-lg" :style="adminMenuStyle('cyan')"><i class="fa-solid fa-qrcode"></i></div>
                             <span class="text-xs font-bold text-slate-700 text-center leading-tight">มอนิเตอร์ QR ผู้มาติดต่อ</span>
+                        </button>
+                        <!-- 🎡 วงล้อของขวัญ (ตั้งค่า/ของรางวัล/ผู้โชคดี) — เห็นเมื่อมีสิทธิ์ rewardsManage หรือ crmRewards -->
+                        <button v-if="menuAccess.tools && menuAccess.tools.wheel_admin" @click="openWheelAdmin()" data-testid="admin-menu-wheeladmin"
+                           class="glass-card p-4 flex flex-col items-center gap-2 hover:shadow-md transition-all active:scale-95 border border-dashed border-slate-300">
+                            <div class="w-12 h-12 rounded-full flex items-center justify-center text-lg" :style="adminMenuStyle('rose')"><i class="fa-solid fa-gifts"></i></div>
+                            <span class="text-xs font-bold text-slate-700 text-center leading-tight">วงล้อของขวัญ</span>
                         </button>
                         <!-- ⏳ วันหมดอายุ คีย์การ์ด/ทะเบียนรถ (กราฟรายเดือน · ต่ออายุ) — เห็นเมื่อมีสิทธิ์ keycardManagement หรือ carManagement -->
                         <button v-if="menuAccess.tools && menuAccess.tools.expiry_admin" @click="openExa()" data-testid="admin-menu-expiry"
@@ -1949,6 +1967,94 @@
         </div>
 
         <!-- ═══════ 🎫 QR ผู้มาติดต่อ (คนเดินเท้า) — บัตรผ่านเข้า-ออกหมู่บ้านแบบ QR ═══════ -->
+        <!-- 🎡 วงล้อของขวัญ — สมาชิกที่ค้างค่าส่วนกลางไม่เกินเกณฑ์ หมุนได้ 1 ครั้งต่อบ้าน · ผลสุ่มจาก server (/api/crm/wheel_status, wheel_spin) หน้านี้แค่เล่นแอนิเมชันไปหยุดที่ผลนั้น -->
+        <div v-if="currentTab === 'wheel' && !loading" class="fixed inset-0 bg-gradient-to-b from-rose-50 via-amber-50/70 to-white overflow-y-auto z-50" data-testid="wheel-page">
+            <div class="max-w-lg mx-auto px-4 pt-5 pb-28">
+                <div class="flex items-center gap-3 mb-3">
+                    <button @click="currentTab = 'home'" :disabled="wh.spinning" class="w-10 h-10 rounded-full bg-white shadow-sm flex items-center justify-center text-slate-500 disabled:opacity-40" aria-label="กลับ" data-testid="wh-back"><i class="fa-solid fa-arrow-left"></i></button>
+                    <div class="flex-1 min-w-0">
+                        <h2 class="text-2xl font-extrabold text-slate-800 leading-tight truncate" data-testid="wh-title">{{ (wh.data && wh.data.title) || 'วงล้อของขวัญ' }}</h2>
+                        <p class="text-xs text-slate-500">สำหรับบ้านที่ค้างค่าส่วนกลางไม่เกิน {{ (wh.data && wh.data.max_months != null) ? wh.data.max_months : 3 }} เดือน · บ้านละ 1 สิทธิ์</p>
+                    </div>
+                </div>
+
+                <div v-if="wh.loading && !wh.data" class="text-center py-16 text-slate-400" data-testid="wh-loading"><i class="fa-solid fa-circle-notch fa-spin text-2xl"></i><div class="text-sm mt-2">กำลังตรวจสอบสิทธิ์...</div></div>
+
+                <div v-else-if="wh.err && !wh.data" class="rounded-3xl bg-white border border-rose-100 p-6 text-center shadow-sm" data-testid="wh-error">
+                    <div class="text-4xl mb-2">⚠️</div>
+                    <div class="font-bold text-slate-700">โหลดข้อมูลไม่สำเร็จ</div>
+                    <div class="text-xs text-slate-500 mt-1">{{ wh.err }}</div>
+                    <button @click="whLoad()" class="mt-4 px-5 py-2.5 rounded-xl bg-rose-600 text-white text-sm font-bold" data-testid="wh-retry">ลองใหม่</button>
+                </div>
+
+                <template v-else-if="wh.data">
+                    <!-- สถานะที่หมุนไม่ได้ -->
+                    <div v-if="!wh.data.access.allowed && wh.data.access.code !== 'already_spun'" class="rounded-3xl bg-white shadow-sm border p-5 mb-4 text-center" :class="wh.data.access.code === 'fee_over' ? 'border-rose-200' : 'border-slate-200'" data-testid="wh-denied" :data-code="wh.data.access.code">
+                        <div class="text-4xl mb-1">{{ whDeniedIcon(wh.data.access.code) }}</div>
+                        <div class="font-extrabold text-slate-800" data-testid="wh-denied-title">{{ wh.data.access.title }}</div>
+                        <div class="text-sm text-slate-500 mt-1" data-testid="wh-denied-detail">{{ wh.data.access.detail }}</div>
+                        <div v-if="wh.data.access.code === 'fee_over'" class="mt-3 rounded-2xl bg-rose-50 text-rose-700 text-xs p-3 text-left">ชำระค่าส่วนกลางที่ค้างให้เหลือไม่เกิน {{ wh.data.max_months }} เดือน แล้วกลับมาหมุนวงล้อได้ทันที</div>
+                        <button v-if="wh.data.access.code === 'fee_over'" @click="openPayments()" class="mt-3 px-5 py-2.5 rounded-xl bg-rose-600 text-white text-sm font-bold" data-testid="wh-goto-pay"><i class="fa-solid fa-house-chimney mr-1"></i> ไปหน้าค่าส่วนกลาง</button>
+                        <button v-if="wh.data.access.code === 'fee_unknown'" @click="whLoad()" class="mt-3 px-5 py-2.5 rounded-xl bg-slate-800 text-white text-sm font-bold" data-testid="wh-recheck">ตรวจสอบอีกครั้ง</button>
+                    </div>
+
+                    <!-- วงล้อ -->
+                    <div v-if="whSlices.length" class="relative mx-auto my-5 select-none" style="width:min(84vw,340px);aspect-ratio:1/1" data-testid="wh-stage" :data-spinning="wh.spinning ? '1' : '0'">
+                        <div class="absolute inset-0 rounded-full" style="box-shadow:0 22px 44px -14px rgba(159,18,57,.45)"></div>
+                        <div ref="whRotor" class="wh-rotor absolute inset-0" :class="whMuted ? 'opacity-50 grayscale' : ''" :style="{ transform: 'rotate(' + wh.angle + 'deg)' }" data-testid="wh-rotor">
+                            <svg viewBox="0 0 300 300" class="w-full h-full" role="img" :aria-label="'วงล้อของขวัญ มี ' + whSlices.length + ' ช่อง'">
+                                <circle cx="150" cy="150" r="149" fill="#9f1239"/>
+                                <circle cx="150" cy="150" r="141" fill="#fff"/>
+                                <g v-for="(s, i) in whSlices" :key="'s' + i" :data-testid="'wh-slice-' + i">
+                                    <path :d="whSlicePath(i)" :fill="s.color" :fill-opacity="(whUniform && i % 2) ? 0.72 : 1" stroke="#fff" stroke-width="1.5"/>
+                                    <g :transform="'rotate(' + whMid(i) + ' 150 150)'">
+                                        <text x="150" y="44" text-anchor="middle" font-size="22">{{ s.emoji }}</text>
+                                        <text v-if="whSeg >= 22" x="150" y="66" text-anchor="middle" font-size="11" font-weight="700" :fill="whInk(s.color)">{{ whShort(s.name) }}</text>
+                                    </g>
+                                </g>
+                                <circle v-for="n in 24" :key="'d' + n" :cx="whPt((n - 1) * 15, 145).x" :cy="whPt((n - 1) * 15, 145).y" r="2.2" fill="#fbbf24"/>
+                            </svg>
+                        </div>
+                        <svg class="absolute left-1/2 -translate-x-1/2 -top-3 drop-shadow" width="38" height="46" viewBox="0 0 38 46" aria-hidden="true"><path d="M19 44 L3 12 A17 17 0 1 1 35 12 Z" fill="#e11d48" stroke="#fff" stroke-width="3"/><circle cx="19" cy="14" r="5" fill="#fff"/></svg>
+                        <div class="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[72px] h-[72px] rounded-full bg-white shadow-lg border-4 border-rose-100 flex items-center justify-center text-3xl" aria-hidden="true">{{ whMuted ? '🔒' : '🎁' }}</div>
+                    </div>
+
+                    <!-- ปุ่มหมุน -->
+                    <div v-if="wh.data.access.allowed" class="text-center mb-4">
+                        <button @click="whSpin()" :disabled="wh.spinning" class="w-full py-4 rounded-2xl text-white text-lg font-extrabold shadow-lg active:scale-[.98] transition disabled:opacity-70" style="background:linear-gradient(90deg,#e11d48,#f59e0b);box-shadow:0 10px 24px -8px rgba(225,29,72,.55)" data-testid="wh-spin">
+                            <i class="fa-solid" :class="wh.spinning ? 'fa-circle-notch fa-spin' : 'fa-gifts'"></i> {{ wh.spinning ? 'กำลังหมุน...' : 'หมุนวงล้อ' }}
+                        </button>
+                        <div class="text-[11px] text-slate-500 mt-2" data-testid="wh-house">บ้านเลขที่ {{ wh.data.house_no }} · ค้างค่าส่วนกลาง {{ wh.data.access.arrears_months }} เดือน · หมุนได้ 1 ครั้งเท่านั้น</div>
+                    </div>
+
+                    <!-- ผลลัพธ์ -->
+                    <div v-if="wh.data.result" class="rounded-3xl bg-white shadow-lg border-2 border-amber-200 overflow-hidden mb-4 wh-pop" data-testid="wh-result" :data-mine="wh.data.result.mine ? '1' : '0'" aria-live="polite">
+                        <div class="text-white text-center px-4 py-2 text-sm font-extrabold" style="background:linear-gradient(90deg,#f59e0b,#e11d48)">{{ wh.data.result.mine ? '🎉 ยินดีด้วย! คุณได้รับของขวัญ' : 'บ้านนี้ใช้สิทธิ์หมุนไปแล้ว' }}</div>
+                        <div class="p-5 text-center">
+                            <div class="text-6xl mb-1" data-testid="wh-result-emoji">{{ wh.data.result.prize.emoji }}</div>
+                            <div class="text-xl font-extrabold text-slate-800" data-testid="wh-result-name">{{ wh.data.result.prize.name }}</div>
+                            <div class="text-xs text-slate-500 mt-1">บ้านเลขที่ {{ wh.data.house_no }}<span v-if="!wh.data.result.mine && wh.data.result.by"> · หมุนโดย {{ wh.data.result.by }}</span><span v-if="wh.data.result.created_at"> · {{ whDate(wh.data.result.created_at) }}</span></div>
+                            <span class="inline-block mt-2 text-[11px] font-bold px-2.5 py-1 rounded-full" :class="wh.data.result.status === 'claimed' ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'" data-testid="wh-result-status">{{ wh.data.result.status === 'claimed' ? '✅ รับของแล้ว' : '⏳ รอรับของ' }}</span>
+                            <div v-if="wh.data.result.status !== 'claimed'" class="mt-3 rounded-2xl bg-amber-50 text-amber-800 text-xs p-3 text-left" data-testid="wh-claim-note">
+                                <div class="font-bold mb-0.5">วิธีรับของขวัญ</div>
+                                <div>{{ wh.data.claim_note || 'แสดงหน้าจอนี้ให้เจ้าหน้าที่นิติบุคคลเพื่อรับของขวัญ' }}</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- ของรางวัลในวงล้อ -->
+                    <div v-if="wh.data.wheel && wh.data.wheel.length" class="rounded-3xl bg-white/80 border border-slate-100 p-4" data-testid="wh-prizes">
+                        <div class="text-sm font-extrabold text-slate-700 mb-2">ของขวัญในวงล้อ</div>
+                        <div class="flex flex-wrap gap-1.5">
+                            <span v-for="p in wh.data.wheel" :key="p.id" class="text-xs px-2.5 py-1 rounded-full bg-slate-50 border border-slate-200 text-slate-700" data-testid="wh-prize-chip">{{ p.emoji }} {{ p.name }}<span v-if="p.remaining != null" class="text-slate-400"> · เหลือ {{ p.remaining }}</span></span>
+                        </div>
+                    </div>
+                </template>
+
+                <div class="wh-confetti" aria-hidden="true"><i v-for="c in wh.confetti" :key="c.id" :style="c.style"></i></div>
+            </div>
+        </div>
+
         <!-- สร้าง/ยกเลิก/ส่งรูปผ่าน server (/api/crm/qrpass_*) · ตาราง access_tokens ที่ server ป้อมดึงรหัสไปใช้และอัปเดตสถานะ — หน้านี้อ่านสถานะกลับมาแสดง -->
         <div v-if="currentTab === 'qrpass' && !loading" class="fixed inset-0 bg-gradient-to-br from-indigo-50 via-white to-sky-50 overflow-y-auto z-50" data-testid="qrpass-page">
             <div class="max-w-lg mx-auto px-4 pb-28" :class="qp.pass ? 'pt-3' : 'pt-6'">
@@ -4730,6 +4836,128 @@
         </div>
 
         <!-- 🎫 ADMIN: มอนิเตอร์บัตร QR ผู้มาติดต่อ (คนเดินเท้า) -->
+        <!-- 🎡 วงล้อของขวัญ (แอดมิน) — ตั้งค่า · ของรางวัล/โอกาสออก · ผู้โชคดี/ทำเครื่องหมายรับของ/คืนสิทธิ์ -->
+        <div v-if="currentTab === 'wheeladmin' && !loading" class="fixed inset-0 bg-gradient-to-br from-slate-50 to-rose-50/40 overflow-y-auto z-20" data-testid="wa-page">
+            <div class="max-w-lg mx-auto px-4 pt-6 pb-28">
+                <div class="mb-4 flex items-center gap-3">
+                    <button @click="currentTab = 'home'" class="w-10 h-10 rounded-full bg-white shadow-sm flex items-center justify-center text-slate-500" aria-label="กลับ" data-testid="wa-back"><i class="fa-solid fa-arrow-left"></i></button>
+                    <div class="flex-1 min-w-0">
+                        <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-slate-800 text-white tracking-wider">ADMIN</span>
+                        <h2 class="text-2xl font-extrabold text-slate-800 leading-tight">วงล้อของขวัญ</h2>
+                    </div>
+                    <button @click="waReload()" :disabled="wa.loading" class="w-10 h-10 rounded-full bg-white shadow-sm flex items-center justify-center text-slate-500" title="รีเฟรช" data-testid="wa-refresh"><i class="fa-solid fa-rotate" :class="wa.loading ? 'fa-spin' : ''"></i></button>
+                </div>
+
+                <div v-if="wa.notInstalled" class="rounded-2xl bg-amber-50 border border-amber-200 text-amber-800 text-sm p-4 mb-3" data-testid="wa-not-installed">ยังไม่ได้ติดตั้งตารางของวงล้อ — รันไฟล์ <b>migration_gift_wheel.sql</b> ใน Supabase SQL Editor แล้วกดรีเฟรช</div>
+                <div v-else-if="wa.error" class="rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-sm p-4 mb-3" data-testid="wa-error">{{ wa.error }} <button @click="waReload()" class="underline font-bold ml-1">ลองใหม่</button></div>
+                <div v-if="wa.loading && !wa.data" class="text-center text-slate-400 py-10"><i class="fa-solid fa-spinner fa-spin"></i> กำลังโหลด...</div>
+
+                <template v-if="wa.data">
+                    <div class="grid grid-cols-4 gap-2 mb-3" data-testid="wa-stats">
+                        <div class="rounded-2xl bg-white shadow-sm p-3 text-center"><div class="text-xl font-extrabold text-slate-800" data-testid="wa-stat-spins">{{ wa.data.stats.spins }}</div><div class="text-[10px] font-bold text-slate-500">หมุนแล้ว</div></div>
+                        <div class="rounded-2xl bg-white shadow-sm p-3 text-center"><div class="text-xl font-extrabold text-amber-600" data-testid="wa-stat-unclaimed">{{ wa.data.stats.unclaimed }}</div><div class="text-[10px] font-bold text-slate-500">รอรับของ</div></div>
+                        <div class="rounded-2xl bg-white shadow-sm p-3 text-center"><div class="text-xl font-extrabold text-emerald-600" data-testid="wa-stat-claimed">{{ wa.data.stats.claimed }}</div><div class="text-[10px] font-bold text-slate-500">รับแล้ว</div></div>
+                        <div class="rounded-2xl bg-white shadow-sm p-3 text-center"><div class="text-xl font-extrabold text-rose-600" data-testid="wa-stat-avail">{{ wa.data.stats.prizes_available }}</div><div class="text-[10px] font-bold text-slate-500">ของที่ออกได้</div></div>
+                    </div>
+
+                    <!-- ตั้งค่ากิจกรรม -->
+                    <div class="rounded-3xl bg-white shadow-sm p-4 mb-3" data-testid="wa-settings">
+                        <div class="flex items-center justify-between mb-3">
+                            <div class="text-sm font-extrabold text-slate-800">ตั้งค่ากิจกรรม</div>
+                            <span class="text-[10px] font-bold px-2 py-0.5 rounded-full" :class="wa.cfg.enabled ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-500'" data-testid="wa-state">{{ wa.cfg.enabled ? 'เปิดอยู่' : 'ปิดอยู่' }}</span>
+                        </div>
+                        <label class="flex items-center gap-3 mb-3 cursor-pointer"><input type="checkbox" v-model="wa.cfg.enabled" class="w-5 h-5 accent-rose-600" data-testid="wa-enabled"><span class="text-sm font-bold text-slate-700">เปิดกิจกรรม (สมาชิกเห็นปุ่มวงล้อบนหน้าแรก)</span></label>
+                        <label class="block text-xs font-bold text-slate-500 mb-1">ชื่อกิจกรรม</label>
+                        <input v-model="wa.cfg.title" maxlength="40" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm mb-3" data-testid="wa-title" placeholder="วงล้อของขวัญ">
+                        <label class="block text-xs font-bold text-slate-500 mb-1">ค้างค่าส่วนกลางได้ไม่เกิน (เดือน)</label>
+                        <input type="number" min="0" max="24" v-model.number="wa.cfg.max_months" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm mb-1" data-testid="wa-max">
+                        <div class="text-[11px] text-slate-400 mb-3">เท่ากับเกณฑ์ = ยังหมุนได้ · เกินเกณฑ์ = หมุนไม่ได้ (ต่างจากบัตร QR ผู้มาติดต่อที่บล็อกเมื่อค้างครบ 3 เดือน)</div>
+                        <div class="grid grid-cols-2 gap-2 mb-3">
+                            <div><label class="block text-xs font-bold text-slate-500 mb-1">เริ่มวันที่</label><input type="date" v-model="wa.cfg.start_date" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" data-testid="wa-start"></div>
+                            <div><label class="block text-xs font-bold text-slate-500 mb-1">สิ้นสุดวันที่</label><input type="date" v-model="wa.cfg.end_date" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" data-testid="wa-end"></div>
+                        </div>
+                        <label class="block text-xs font-bold text-slate-500 mb-1">วิธีรับของ (แสดงให้ผู้ได้รางวัล)</label>
+                        <textarea v-model="wa.cfg.claim_note" rows="2" maxlength="300" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm mb-3" data-testid="wa-claim-note" placeholder="เช่น รับของที่สำนักงานนิติฯ ในเวลาทำการ"></textarea>
+                        <div v-if="wa.cfgErr" class="text-xs text-rose-600 mb-2" data-testid="wa-cfg-err">{{ wa.cfgErr }}</div>
+                        <button @click="waSaveSettings()" :disabled="wa.saving" class="w-full py-2.5 rounded-xl bg-rose-600 text-white text-sm font-bold disabled:opacity-60" data-testid="wa-save-settings">{{ wa.saving ? 'กำลังบันทึก...' : 'บันทึกการตั้งค่า' }}</button>
+                    </div>
+
+                    <!-- ของรางวัล -->
+                    <div class="rounded-3xl bg-white shadow-sm p-4 mb-3" data-testid="wa-prizes">
+                        <div class="flex items-center justify-between mb-2">
+                            <div class="text-sm font-extrabold text-slate-800">ของรางวัล ({{ wa.data.prizes.length }})</div>
+                            <button @click="waPrizeNew()" class="text-xs font-bold px-3 py-1.5 rounded-full bg-rose-600 text-white" data-testid="wa-prize-add"><i class="fa-solid fa-plus mr-1"></i>เพิ่ม</button>
+                        </div>
+                        <div v-if="!wa.data.prizes.length" class="text-center text-sm text-slate-400 py-6" data-testid="wa-prize-empty">ยังไม่มีของรางวัล — กด "เพิ่ม" เพื่อเริ่มสร้างวงล้อ</div>
+                        <div v-for="p in wa.data.prizes" :key="p.id" class="flex items-center gap-3 py-2.5 border-t border-slate-100 first:border-0" :data-testid="'wa-prize-' + p.id">
+                            <div class="w-11 h-11 rounded-2xl flex items-center justify-center text-2xl shrink-0" :style="{ background: p.color + '33' }">{{ p.emoji }}</div>
+                            <div class="flex-1 min-w-0">
+                                <div class="text-sm font-bold text-slate-800 truncate">{{ p.name }}</div>
+                                <div class="text-[11px] text-slate-500">
+                                    <span :class="p.available ? 'text-rose-600 font-bold' : 'text-slate-400'" data-testid="wa-odds">โอกาส {{ p.odds_pct }}%</span>
+                                    · {{ p.stock == null ? 'ไม่จำกัดจำนวน' : ('เหลือ ' + p.remaining + '/' + p.stock) }} · แจกแล้ว {{ p.awarded }}
+                                    <span v-if="!p.is_active" class="text-amber-600 font-bold"> · ปิดใช้งาน</span>
+                                    <span v-else-if="!p.available" class="text-slate-400"> · ไม่ออก (หมด/น้ำหนัก 0)</span>
+                                </div>
+                            </div>
+                            <button @click="waPrizeEdit(p)" class="w-9 h-9 rounded-full bg-slate-50 text-slate-500" aria-label="แก้ไข" :data-testid="'wa-prize-edit-' + p.id"><i class="fa-solid fa-pen text-xs"></i></button>
+                            <button @click="waPrizeDelete(p)" class="w-9 h-9 rounded-full bg-rose-50 text-rose-500" aria-label="ลบ" :data-testid="'wa-prize-del-' + p.id"><i class="fa-solid fa-trash text-xs"></i></button>
+                        </div>
+                        <div v-if="wa.pf" class="mt-3 rounded-2xl border-2 border-rose-100 bg-rose-50/40 p-3" data-testid="wa-prize-form">
+                            <div class="text-sm font-extrabold text-slate-800 mb-2">{{ wa.pf.id ? 'แก้ไขของรางวัล' : 'เพิ่มของรางวัล' }}</div>
+                            <div class="grid grid-cols-4 gap-2 mb-2">
+                                <div class="col-span-1"><label class="block text-[11px] font-bold text-slate-500 mb-1">อีโมจิ</label><input v-model="wa.pf.emoji" maxlength="8" class="w-full rounded-xl border border-slate-200 px-2 py-2 text-center text-lg" data-testid="wa-pf-emoji"></div>
+                                <div class="col-span-3"><label class="block text-[11px] font-bold text-slate-500 mb-1">ชื่อของรางวัล</label><input v-model="wa.pf.name" maxlength="40" class="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm" data-testid="wa-pf-name" placeholder="เช่น ร่ม, แก้วน้ำ, กระเป๋า"></div>
+                            </div>
+                            <div class="grid grid-cols-2 gap-2 mb-2">
+                                <div><label class="block text-[11px] font-bold text-slate-500 mb-1">น้ำหนักโอกาสออก (0–1000)</label><input type="number" min="0" max="1000" v-model.number="wa.pf.weight" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" data-testid="wa-pf-weight"></div>
+                                <div><label class="block text-[11px] font-bold text-slate-500 mb-1">จำนวน (ว่าง = ไม่จำกัด)</label><input v-model="wa.pf.stock" inputmode="numeric" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" data-testid="wa-pf-stock" placeholder="ไม่จำกัด"></div>
+                            </div>
+                            <div class="text-[11px] text-rose-600 font-bold mb-2" data-testid="wa-pf-odds">โอกาสออกประมาณ {{ waOddsPreview }}% เมื่อเทียบกับของที่ยังออกได้</div>
+                            <div class="grid grid-cols-2 gap-2 mb-2">
+                                <div><label class="block text-[11px] font-bold text-slate-500 mb-1">สีช่องในวงล้อ</label><input type="color" v-model="wa.pf.colorPick" class="w-full h-10 rounded-xl border border-slate-200 bg-white" data-testid="wa-pf-color"></div>
+                                <div><label class="block text-[11px] font-bold text-slate-500 mb-1">ลำดับ</label><input type="number" v-model.number="wa.pf.sort_order" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" data-testid="wa-pf-sort"></div>
+                            </div>
+                            <label class="flex items-center gap-2 mb-2 cursor-pointer"><input type="checkbox" v-model="wa.pf.is_active" class="w-4 h-4 accent-rose-600" data-testid="wa-pf-active"><span class="text-xs font-bold text-slate-700">ใช้งาน (ออกในวงล้อ)</span></label>
+                            <div v-if="wa.pfErr" class="text-xs text-rose-600 mb-2" data-testid="wa-pf-err">{{ wa.pfErr }}</div>
+                            <div class="flex gap-2">
+                                <button @click="wa.pf = null; wa.pfErr = ''" class="flex-1 py-2.5 rounded-xl bg-white border border-slate-200 text-slate-600 text-sm font-bold" data-testid="wa-pf-cancel">ยกเลิก</button>
+                                <button @click="waPrizeSave()" :disabled="wa.saving" class="flex-1 py-2.5 rounded-xl bg-rose-600 text-white text-sm font-bold disabled:opacity-60" data-testid="wa-pf-save">บันทึก</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- ผู้โชคดี -->
+                    <div class="rounded-3xl bg-white shadow-sm p-4" data-testid="wa-winners">
+                        <div class="text-sm font-extrabold text-slate-800 mb-2">ผู้โชคดี ({{ wa.w.total }})</div>
+                        <div class="flex gap-1.5 mb-2" data-testid="wa-w-filter">
+                            <button v-for="f in [['all', 'ทั้งหมด'], ['won', 'รอรับของ'], ['claimed', 'รับแล้ว']]" :key="f[0]" @click="waWSet(f[0])" class="flex-1 py-1.5 rounded-xl text-xs font-bold" :class="wa.w.status === f[0] ? 'bg-rose-600 text-white' : 'bg-slate-50 text-slate-500'" :data-testid="'wa-w-' + f[0]">{{ f[1] }}</button>
+                        </div>
+                        <input v-model="wa.w.q" @input="waWSearch()" placeholder="ค้นหา บ้านเลขที่ / ชื่อ / ของรางวัล" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm mb-2" data-testid="wa-w-q">
+                        <div v-if="wa.w.err" class="text-xs text-rose-600 mb-2">{{ wa.w.err }}</div>
+                        <div v-if="!wa.w.items.length && !wa.w.loading" class="text-center text-sm text-slate-400 py-6" data-testid="wa-w-empty">ยังไม่มีผู้หมุน</div>
+                        <div v-for="r in wa.w.items" :key="r.id" class="py-2.5 border-t border-slate-100 first:border-0" :data-testid="'wa-win-' + r.id">
+                            <div class="flex items-center gap-3">
+                                <div class="text-2xl">{{ r.prize_emoji }}</div>
+                                <div class="flex-1 min-w-0">
+                                    <div class="text-sm font-bold text-slate-800 truncate">{{ r.prize_name }}</div>
+                                    <div class="text-[11px] text-slate-500 truncate">บ้าน {{ r.house_no }}<span v-if="r.soi"> ซอย {{ r.soi }}</span> · {{ r.user_name || '—' }} · ค้าง {{ r.arrears_months }} ด.</div>
+                                    <div class="text-[11px] text-slate-400">หมุน {{ whDate(r.created_at) }}<span v-if="r.claimed_at"> · รับ {{ whDate(r.claimed_at) }}<span v-if="r.claimed_by"> ({{ r.claimed_by }})</span></span></div>
+                                </div>
+                                <span class="text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0" :class="r.status === 'claimed' ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'" data-testid="wa-wstatus">{{ r.status === 'claimed' ? 'รับแล้ว' : 'รอรับ' }}</span>
+                            </div>
+                            <div class="flex gap-2 mt-2 pl-9">
+                                <button @click="waClaim(r)" :disabled="wa.busy" class="flex-1 py-1.5 rounded-xl text-xs font-bold disabled:opacity-60" :class="r.status === 'claimed' ? 'bg-slate-100 text-slate-600' : 'bg-emerald-600 text-white'" :data-testid="'wa-claim-' + r.id">{{ r.status === 'claimed' ? 'ยกเลิกการรับของ' : 'ทำเครื่องหมายรับของแล้ว' }}</button>
+                                <button @click="waReset(r)" :disabled="wa.busy" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-rose-50 text-rose-600 disabled:opacity-60" :data-testid="'wa-reset-' + r.id">คืนสิทธิ์</button>
+                            </div>
+                        </div>
+                        <div v-if="wa.w.loading" class="text-center text-slate-400 py-3 text-sm"><i class="fa-solid fa-spinner fa-spin"></i></div>
+                        <button v-if="wa.w.hasMore && !wa.w.loading" @click="waWMore()" class="w-full mt-2 py-2 rounded-xl bg-slate-50 text-slate-600 text-xs font-bold" data-testid="wa-w-more">ดูเพิ่ม</button>
+                    </div>
+                </template>
+            </div>
+        </div>
+
         <div v-if="currentTab === 'qradmin' && !loading" class="fixed inset-0 bg-gradient-to-br from-slate-50 to-cyan-50/40 overflow-y-auto z-20" data-testid="qa-page">
             <div class="max-w-lg mx-auto px-4 pt-6 pb-28">
                 <div class="mb-4 flex items-center gap-3">
@@ -5577,11 +5805,11 @@
             house_members: { label: 'สมาชิกในบ้าน', icon: 'people-roof' }, keycard: { label: 'จัดการคีย์การ์ด', icon: 'id-card' }, payments: { label: 'ค่าส่วนกลาง', icon: 'house-chimney' },
             cars: { label: 'รถของฉัน', icon: 'car' }, visitor_car: { label: 'รถผู้มาติดต่อ', icon: 'van-shuttle' }, status: { label: 'ยืนยันสิทธิ์', icon: 'shield-halved' },
             chat: { label: 'แชทกับนิติฯ', icon: 'comments' }, repairs: { label: 'แจ้งซ่อม', icon: 'screwdriver-wrench' }, complaints: { label: 'ร้องเรียน', icon: 'bullhorn' }, cctv: { label: 'ขอดูกล้อง', icon: 'video' },
-            qr_pass: { label: 'QR ผู้มาติดต่อ', icon: 'id-badge' },
+            qr_pass: { label: 'QR ผู้มาติดต่อ', icon: 'id-badge' }, gift_wheel: { label: 'วงล้อของขวัญ', icon: 'gifts' },
             finance: { label: 'รายรับ-รายจ่าย', icon: 'chart-pie' }, gallery: { label: 'แกลเลอรี่', icon: 'images' },
         };
         const HOME_DEFAULT_SECTIONS = [
-            { key: 'crm', title: 'แต้ม & ของรางวัล', icon: 'gift', items: ['rewards', 'coupons', 'history', 'checkin', 'agm'] },
+            { key: 'crm', title: 'แต้ม & ของรางวัล', icon: 'gift', items: ['rewards', 'coupons', 'history', 'checkin', 'agm', 'gift_wheel'] },
             { key: 'house', title: 'บ้านของฉัน', icon: 'house-chimney', items: ['house_members', 'keycard', 'payments', 'cars', 'visitor_car', 'qr_pass', 'status'] },
             { key: 'service', title: 'บริการนิติฯ', icon: 'headset', items: ['chat', 'repairs', 'complaints', 'cctv'] },
             { key: 'village', title: 'หมู่บ้าน', icon: 'building', items: ['finance', 'gallery'] },
@@ -5804,6 +6032,8 @@ ${tl ? `<table class="tl"><tr><th>#</th><th>เวลา</th><th>ผู้ดำ
                     // ─── Car Management ───
                     myCars: [], carHouseNumber: null, carLoading: false,
                     // 🚪 รถผู้มาติดต่อ (ผ่านวันเดียว)
+                    wh: { data: null, loading: false, err: '', spinning: false, angle: 0, slices: [], confetti: [] },   // 🎡 วงล้อของขวัญ (สมาชิก)
+                    wa: { loading: false, error: '', notInstalled: false, data: null, cfg: { enabled: false, title: 'วงล้อของขวัญ', max_months: 3, start_date: '', end_date: '', claim_note: '' }, cfgErr: '', saving: false, pf: null, pfErr: '', busy: false, w: { items: [], total: 0, page: 1, hasMore: false, status: 'all', q: '', loading: false, err: '', seq: 0 } },   // 🎡 แอดมิน
                     qp: { data: null, loading: false, err: '', creating: false, pass: null, busy: '', cancelId: null, avatarData: '', capturing: false, qrFail: false, qrData: '', imgCache: null, vh: 0 },   // 🎫 QR ผู้มาติดต่อ
                     visitorData: null, visitorLoading: false, visitorErr: '', visitorForm: { plate: '', province: '' }, visitorErrs: {}, visitorSubmitting: false, visitorCancelId: null,
                     carFormModal: false,
@@ -5965,10 +6195,22 @@ ${tl ? `<table class="tl"><tr><th>#</th><th>เวลา</th><th>ผู้ดำ
                     if (Array.from(String(c.instr || '')).length > 1000 || Array.from(String(c.remark || '')).length > 1000) e.push('ข้อความยาวเกิน 1,000 ตัวอักษร');
                     return e;
                 },
+                whSlices() { return this.wh.slices; },
+                whSeg() { return this.wh.slices.length ? 360 / this.wh.slices.length : 360; },
+                whUniform() { const a = this.wh.slices; return a.length > 1 && a.every(x => String(x.id) === String(a[0].id)); },
+                whMuted() { const d = this.wh.data; return !!d && !d.access.allowed && d.access.code !== 'already_spun'; },
+                waOddsPreview() {
+                    const f = this.wa.pf, d = this.wa.data; if (!f || !d) return 0;
+                    const w = Math.max(0, Number(f.weight) || 0), sRaw = String(f.stock == null ? '' : f.stock).trim(), stock = sRaw === '' ? null : Number(sRaw);
+                    const cur = f.id ? d.prizes.find(p => p.id === f.id) : null, awarded = cur ? cur.awarded : 0;
+                    const mine = !!f.is_active && w > 0 && (stock === null || (Number.isFinite(stock) && stock > awarded));
+                    const others = d.prizes.filter(p => p.id !== f.id && p.available).reduce((n, p) => n + p.weight, 0), tot = others + (mine ? w : 0);
+                    return mine && tot > 0 ? Math.round(w * 1000 / tot) / 10 : 0;
+                },
                 hasAdminTools() {
                     const m = this.menuAccess; if (!m) return false;
                     const t = m.tools || {};
-                    return !!((m.admin_menus && m.admin_menus.length) || t.keycard_admin || t.member_registry || t.admin_inbox || t.usage_dashboard || t.qr_admin || t.expiry_admin || t.chat_admin || t.repair_admin || t.complaint_admin || t.car_admin || t.cctv_admin || t.notify_settings);
+                    return !!((m.admin_menus && m.admin_menus.length) || t.keycard_admin || t.member_registry || t.admin_inbox || t.usage_dashboard || t.qr_admin || t.wheel_admin || t.expiry_admin || t.chat_admin || t.repair_admin || t.complaint_admin || t.car_admin || t.cctv_admin || t.notify_settings);
                 },
                 // ⏳ วันหมดอายุของบ้าน (สมาชิก)
                 expiryItems() { return (this.expiry && Array.isArray(this.expiry.items)) ? this.expiry.items : []; },
@@ -6515,6 +6757,7 @@ ${tl ? `<table class="tl"><tr><th>#</th><th>เวลา</th><th>ผู้ดำ
                     if (newVal === 'cars' && this.myCars.length === 0) this.loadMyCars();
                     if (newVal === 'visitor') this.loadVisitorPass();
                     if (newVal === 'qrpass') this.loadQrPass(); else this.qpPoll(false);
+                    if (newVal === 'wheel') this.whLoad(); else this.whStop();
                     if (newVal === 'complaints') this.loadMyComplaints(true);
                     if (newVal === 'repairs') this.loadRepairBoard();
                     if (newVal === 'profile' && !this.statusCheckResult) this.checkMyStatus();
@@ -6552,6 +6795,7 @@ ${tl ? `<table class="tl"><tr><th>#</th><th>เวลา</th><th>ผู้ดำ
                         case 'house_members': return !!this.houseRole && mo('house_members');
                         case 'keycard': return mo('keycard');
                         case 'qr_pass': return mo('qr_pass');
+                        case 'gift_wheel': return mo('gift_wheel');
                         case 'cars': case 'visitor_car': return f('cars') && mo(k);
                         case 'finance': return f('finance') && mo('finance');
                         case 'complaints': return f('complaints') && mo('complaints');
@@ -6608,7 +6852,7 @@ ${tl ? `<table class="tl"><tr><th>#</th><th>เวลา</th><th>ผู้ดำ
                 mOn(key) { const m = this.menuAccess && this.menuAccess.menus; return !m || m[key] !== false; },
                 guardTab(tab) {
                     const map = { rewards: 'rewards', coupons: 'coupons', history: 'history', checkin: 'checkin', agm: 'agm', payments: 'payments', keycard: 'keycard',
-                                  cars: 'cars', visitor: 'visitor_car', chat: 'chat', complaints: 'complaints', repairs: 'repairs', cctv: 'cctv', gallery: 'gallery', status: 'status', news: 'news', housemembers: 'house_members', qrpass: 'qr_pass' };
+                                  cars: 'cars', visitor: 'visitor_car', chat: 'chat', complaints: 'complaints', repairs: 'repairs', cctv: 'cctv', gallery: 'gallery', status: 'status', news: 'news', housemembers: 'house_members', qrpass: 'qr_pass', wheel: 'gift_wheel' };
                     const k = map[tab];
                     return !k || this.mOn(k);
                 },
@@ -6868,9 +7112,9 @@ ${tl ? `<table class="tl"><tr><th>#</th><th>เวลา</th><th>ผู้ดำ
 
                     // ─── B) Switch to tab ──────────────────────────────
                     // ชื่อเรียกอื่นที่ใช้ในลิงก์ได้ (เช่น ?tab=car หรือ ?tab=confirm)
-                    const tabAlias = { car: 'cars', vehicle: 'cars', visitor_pass: 'visitor', guest: 'visitor', epass: 'visitor', qr: 'qrpass', visitor_qr: 'qrpass', confirm: 'status', ownership: 'status', verify: 'status', complaint: 'complaints', repair: 'repairs', camera: 'cctv' };
+                    const tabAlias = { car: 'cars', vehicle: 'cars', visitor_pass: 'visitor', guest: 'visitor', epass: 'visitor', qr: 'qrpass', visitor_qr: 'qrpass', gift: 'wheel', giftwheel: 'wheel', gift_wheel: 'wheel', lucky: 'wheel', confirm: 'status', ownership: 'status', verify: 'status', complaint: 'complaints', repair: 'repairs', camera: 'cctv' };
                     const validTabs = ['home', 'rewards', 'coupons', 'news', 'profile', 'history', 'checkin', 'agm', 'payments', 'keycard',
-                                       'cars', 'visitor', 'qrpass', 'complaints', 'repairs', 'cctv', 'gallery', 'status', 'housemembers', 'chat'];
+                                       'cars', 'visitor', 'qrpass', 'wheel', 'complaints', 'repairs', 'cctv', 'gallery', 'status', 'housemembers', 'chat'];
                     const tabKey = tabAlias[tabName] || tabName;
                     // 🪪 ลิงก์ลัดแอดมิน ?tab=kcadmin — เปิดได้เมื่อ server บอกว่าบัญชีนี้ใช้เครื่องมือนี้ได้ (ตัวบังคับจริงอยู่ที่ API)
                     if (tabKey === 'kcadmin') {
@@ -6901,6 +7145,11 @@ ${tl ? `<table class="tl"><tr><th>#</th><th>เวลา</th><th>ผู้ดำ
                     if (tabKey === 'chatadmin') {   // 💬 ?tab=chatadmin — ลิงก์ลัดแอดมิน
                         const url = new URL(window.location.href); url.searchParams.delete('tab'); history.replaceState(null, '', url.toString());
                         if (this.menuAccess && this.menuAccess.tools && this.menuAccess.tools.chat_admin) await this.openChatAdmin();
+                        return;
+                    }
+                    if (tabKey === 'wheeladmin') {   // 🎡 ?tab=wheeladmin — ลิงก์ลัดแอดมิน
+                        const url = new URL(window.location.href); url.searchParams.delete('tab'); history.replaceState(null, '', url.toString());
+                        if (this.menuAccess && this.menuAccess.tools && this.menuAccess.tools.wheel_admin) await this.openWheelAdmin();
                         return;
                     }
                     if (tabKey === 'qradmin') {   // 🎫 ?tab=qradmin — ลิงก์ลัดแอดมิน
@@ -8169,6 +8418,225 @@ ${tl ? `<table class="tl"><tr><th>#</th><th>เวลา</th><th>ผู้ดำ
                         Swal.fire({ toast: true, position: 'top', icon: d.notified === false ? 'warning' : 'success', title: msg, showConfirmButton: false, timer: 2600 });
                         if (d.degraded) Swal.fire({ icon: 'info', title: 'ยังไม่ได้รัน migration_cctv_v2.sql', text: 'บันทึกกล้อง/ช่วงเวลา/คำแนะนำไม่ได้ (บันทึกเฉพาะสถานะ ลิงก์ และหมายเหตุ)' });
                     } catch (e) { this.amFail(e); } finally { this.am.busy = false; }
+                },
+                // ───────── 🎡 วงล้อของขวัญ (สมาชิก) ─────────
+                // server เป็นผู้สุ่ม+ตัดสิทธิ์ · ฝั่งนี้แค่หมุนภาพไปหยุดที่ช่องของผลนั้น (ไม่มีทางเปลี่ยนผลจากฝั่งเบราว์เซอร์)
+                whReduce() { try { return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (_) { return false; } },
+                whTS() { const n = Number(window.__whTimeScale); return n > 0 ? n : 1; },
+                whPt(a, r) { const t = a * Math.PI / 180; return { x: +(150 + r * Math.sin(t)).toFixed(2), y: +(150 - r * Math.cos(t)).toFixed(2) }; },
+                whMid(i) { return (i + 0.5) * this.whSeg; },
+                whSlicePath(i) { const a = this.whPt(i * this.whSeg, 140), b = this.whPt((i + 1) * this.whSeg, 140); return 'M150,150 L' + a.x + ',' + a.y + ' A140,140 0 0 1 ' + b.x + ',' + b.y + ' Z'; },
+                whShort(n) { const a = Array.from(String(n || '')); const mx = Math.max(3, Math.floor(this.whSeg * 0.2)); return a.length > mx ? a.slice(0, mx - 1).join('') + '…' : a.join(''); },
+                whInk(hex) { const m = /^#([0-9a-f]{6})$/i.exec(String(hex || '')); if (!m) return '#fff'; const n = parseInt(m[1], 16), r = n >> 16, g = (n >> 8) & 255, b = n & 255; return (0.299 * r + 0.587 * g + 0.114 * b) > 170 ? '#1e293b' : '#fff'; },
+                whDate(iso) { try { return new Date(iso).toLocaleString('th-TH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); } catch (_) { return ''; } },
+                whDeniedIcon(code) { return ({ fee_over: '💳', fee_unknown: '🔎', no_house: '🏠', disabled: '🎡', not_started: '⏳', ended: '🏁', sold_out: '🎁' })[code] || '🔒'; },
+                // ช่องบนวงล้อ: ของที่ยังออกได้ ซ้ำจนครบอย่างน้อย 8 ช่อง · ถ้ามีผลของบ้านที่ไม่อยู่ในรายการ (หมดสต็อกแล้ว) เพิ่มเข้าไปให้ด้วย
+                whBuildSlices(list, must) {
+                    const base = (Array.isArray(list) ? list : []).map(p => ({ id: p.id, name: p.name, emoji: p.emoji, color: p.color }));
+                    if (must && !base.some(p => String(p.id) === String(must.id))) base.push({ id: must.id, name: must.name, emoji: must.emoji, color: must.color || '#8b5cf6' });
+                    if (!base.length) return [];
+                    const reps = Math.max(1, Math.ceil(8 / base.length)), out = [];
+                    for (let r = 0; r < reps; r++) base.forEach(p => out.push(Object.assign({}, p)));
+                    return out;
+                },
+                whRest(result) {
+                    let a = 0;
+                    if (result && result.prize) { const i = this.wh.slices.findIndex(s => String(s.id) === String(result.prize.id)); if (i >= 0) a = ((-this.whMid(i)) % 360 + 360) % 360; }
+                    this._whA = a; this.wh.angle = a;
+                    const el = this.$refs.whRotor; if (el) el.style.transform = 'rotate(' + a + 'deg)';
+                },
+                async whLoad(silent) {
+                    const uid = this.userProfile && this.userProfile.userId; if (!uid || this.wh.spinning) return;
+                    if (!silent) { this.wh.loading = true; this.wh.err = ''; }
+                    try {
+                        const res = await fetch(`${EDGE_FUNCTION_URL}/api/crm/wheel_status?userId=${encodeURIComponent(uid)}`, { headers: this.lineAuthHeaders() });
+                        const d = await res.json().catch(() => ({}));
+                        if (!res.ok) throw new Error(d.error || 'โหลดข้อมูลไม่สำเร็จ');
+                        if (this.wh.spinning) return;   // ระหว่างหมุนไม่แตะวงล้อ
+                        this.wh.data = d; this.wh.err = '';
+                        this.wh.slices = this.whBuildSlices(d.wheel, d.result && d.result.prize);
+                        this.$nextTick(() => this.whRest(d.result));
+                    } catch (e) { if (!silent || !this.wh.data) this.wh.err = (e && e.message) || 'โหลดข้อมูลไม่สำเร็จ'; }
+                    finally { if (!silent) this.wh.loading = false; }
+                },
+                whSetAngle(a) { this._whA = a; const el = this.$refs.whRotor; if (el) el.style.transform = 'rotate(' + a + 'deg)'; },
+                whIdleStart() {
+                    this._whA = this.wh.angle; this._whV = 0; this._whIdle = true;
+                    let last = performance.now(); const TS = this.whTS();
+                    const step = (t) => {
+                        if (!this._whIdle) return;
+                        const dt = Math.min(64, t - last) / 1000; last = t;
+                        this._whV = Math.min(900 * TS, this._whV + 1800 * TS * dt);
+                        this.whSetAngle(this._whA + this._whV * dt);
+                        this._whRaf = requestAnimationFrame(step);
+                    };
+                    this._whRaf = requestAnimationFrame(step);
+                },
+                whIdleStop() { this._whIdle = false; if (this._whRaf) { cancelAnimationFrame(this._whRaf); this._whRaf = null; } },
+                // ชะลอจนหยุดให้ "กึ่งกลางช่อง" ตรงหัวลูกศร (easeOutCubic · ความเร็วต้นเท่าที่หมุนรออยู่ จึงไม่กระตุก)
+                whDecel(centerDeg, reduce) {
+                    this.whIdleStop();
+                    const cur = this._whA != null ? this._whA : this.wh.angle;
+                    const want = ((-centerDeg % 360) + 360) % 360;
+                    const delta = (((want - cur) % 360) + 360) % 360;
+                    if (reduce) { this.whSetAngle(cur + delta); this.wh.angle = (cur + delta) % 360; return Promise.resolve(); }
+                    const TS = this.whTS(), D = 360 * 4 + delta, v0 = Math.max(300, (this._whV || 600) / TS);
+                    const T = Math.min(7000, Math.max(3200, 3 * D / v0 * 1000)) / TS;
+                    return new Promise((resolve) => {
+                        const t0 = performance.now();
+                        this._whDone = resolve;
+                        const step = (t) => {
+                            const p = Math.min(1, (t - t0) / T);
+                            this.whSetAngle(cur + D * (1 - Math.pow(1 - p, 3)));
+                            if (p < 1) { this._whRaf = requestAnimationFrame(step); return; }
+                            this._whRaf = null; this._whDone = null;
+                            this.wh.angle = (cur + D) % 360;
+                            resolve();
+                        };
+                        this._whRaf = requestAnimationFrame(step);
+                    });
+                },
+                whStop() { this.whIdleStop(); if (this._whDone) { const r = this._whDone; this._whDone = null; r(); } clearTimeout(this._whCt); if (this.wh && this.wh.confetti && this.wh.confetti.length) this.wh.confetti = []; },
+                whConfetti() {
+                    const cols = ['#e11d48', '#f59e0b', '#10b981', '#3b82f6', '#8b5cf6', '#ec4899'], arr = [];
+                    for (let i = 0; i < 36; i++) arr.push({ id: i, style: { left: (Math.random() * 100).toFixed(1) + '%', '--dx': ((Math.random() * 2 - 1) * 140).toFixed(0) + 'px', '--rot': (360 + Math.random() * 540).toFixed(0) + 'deg', background: cols[i % cols.length], animationDelay: (Math.random() * 0.4).toFixed(2) + 's' } });
+                    this.wh.confetti = arr; clearTimeout(this._whCt); this._whCt = setTimeout(() => { this.wh.confetti = []; }, 3800);
+                },
+                async whSpin() {
+                    if (this.wh.spinning || !this.wh.data || !this.wh.data.access.allowed) return;
+                    const uid = this.userProfile && this.userProfile.userId; if (!uid) return;
+                    const reduce = this.whReduce();
+                    this.wh.spinning = true; this.wh.err = '';
+                    this._whA = this.wh.angle;
+                    if (!reduce) this.whIdleStart();
+                    let d = null;
+                    try {
+                        const res = await fetch(`${EDGE_FUNCTION_URL}/api/crm/wheel_spin`, { method: 'POST', headers: this.lineAuthHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ userId: uid }) });
+                        d = await res.json().catch(() => ({}));
+                        if (!res.ok || !d || !d.result) { const e = new Error((d && d.error) || 'หมุนไม่สำเร็จ'); e.data = d; throw e; }
+                    } catch (e) {
+                        this.whIdleStop(); this.wh.spinning = false;
+                        await Swal.fire({ icon: 'warning', title: 'หมุนไม่สำเร็จ', text: (e && e.message) || 'กรุณาลองใหม่', confirmButtonColor: '#e11d48' });
+                        this.whLoad(true);
+                        return;
+                    }
+                    // วางผลลงบนวงล้อ: ถ้ารางวัลที่ได้ไม่มีอยู่ในช่องที่แสดง (เพิ่งหมดสต็อก) ให้แทนช่องสุดท้าย
+                    const pz = d.result.prize, sl = this.wh.slices;
+                    let idxs = sl.map((s, i) => String(s.id) === String(pz.id) ? i : -1).filter(i => i >= 0);
+                    if (!idxs.length && sl.length) { const li = sl.length - 1; sl[li] = { id: pz.id, name: pz.name, emoji: pz.emoji, color: pz.color || '#8b5cf6' }; idxs = [li]; }
+                    const idx = idxs[Math.floor(Math.random() * idxs.length)] || 0;
+                    const center = this.whMid(idx) + (Math.random() - 0.5) * this.whSeg * 0.6;
+                    await this.whDecel(center, reduce);
+                    this.wh.spinning = false;
+                    const prev = this.wh.data;
+                    this.wh.data = Object.assign({}, prev, {
+                        result: d.result, claim_note: d.claim_note != null ? d.claim_note : prev.claim_note, house_no: d.house_no || prev.house_no,
+                        access: { allowed: false, code: 'already_spun', title: 'บ้านนี้ใช้สิทธิ์หมุนแล้ว', detail: '', arrears_months: prev.access.arrears_months },
+                        wheel: Array.isArray(d.wheel) ? d.wheel : prev.wheel,
+                    });
+                    if (!d.already && !reduce) this.whConfetti();
+                    try { if (navigator.vibrate) navigator.vibrate([30, 40, 30]); } catch (_) { /* ignore */ }
+                    this.$nextTick(() => { try { const el = document.querySelector('[data-testid="wh-result"]'); if (el && el.scrollIntoView) el.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' }); } catch (_) { /* ignore */ } });
+                },
+                // ───────── 🎡 วงล้อของขวัญ (แอดมิน) ─────────
+                async openWheelAdmin() { this.currentTab = 'wheeladmin'; await this.waReload(); },
+                async waReload() {
+                    if (this.wa.loading) return;
+                    this.wa.loading = true; this.wa.error = ''; this.wa.notInstalled = false;
+                    try {
+                        const d = await this.kcaApi('wheel_admin_overview');
+                        this.wa.data = d;
+                        const s = d.settings || {};
+                        this.wa.cfg = { enabled: !!s.enabled, title: s.title || 'วงล้อของขวัญ', max_months: s.max_months != null ? s.max_months : 3, start_date: s.start_date || '', end_date: s.end_date || '', claim_note: s.claim_note || '' };
+                    } catch (e) {
+                        if (e && e.data && e.data.code === 'not_installed') this.wa.notInstalled = true;
+                        else this.wa.error = 'โหลดข้อมูลวงล้อไม่สำเร็จ: ' + ((e && e.message) || '');
+                    } finally { this.wa.loading = false; }
+                    if (!this.wa.notInstalled) await this.waWLoad(true);
+                },
+                async waSaveSettings() {
+                    if (this.wa.saving) return;
+                    const c = this.wa.cfg; this.wa.cfgErr = '';
+                    const mm = Number(c.max_months);
+                    if (!Number.isInteger(mm) || mm < 0 || mm > 24) { this.wa.cfgErr = 'จำนวนเดือนที่ค้างได้ต้องเป็นเลข 0–24'; return; }
+                    if (c.start_date && c.end_date && c.start_date > c.end_date) { this.wa.cfgErr = 'วันที่เริ่มต้องไม่หลังวันที่สิ้นสุด'; return; }
+                    this.wa.saving = true;
+                    try {
+                        await this.kcaApi('wheel_admin_settings_save', { method: 'POST', body: JSON.stringify({ enabled: !!c.enabled, max_months: mm, start_date: c.start_date || '', end_date: c.end_date || '', title: c.title || '', claim_note: c.claim_note || '' }) });
+                        Swal.fire({ toast: true, position: 'top', icon: 'success', title: 'บันทึกการตั้งค่าแล้ว', showConfirmButton: false, timer: 1800 });
+                        this.wa.loading = false; await this.waReload();
+                    } catch (e) { this.wa.cfgErr = (e && e.message) || 'บันทึกไม่สำเร็จ'; }
+                    finally { this.wa.saving = false; }
+                },
+                waPrizeNew() {
+                    const pal = ['#e11d48', '#f59e0b', '#10b981', '#3b82f6', '#8b5cf6', '#ec4899', '#14b8a6', '#f97316'];
+                    this.wa.pfErr = ''; this.wa.pf = { id: null, name: '', emoji: '🎁', weight: 10, stock: '', is_active: true, sort_order: ((this.wa.data && this.wa.data.prizes.length) || 0) + 1, colorPick: pal[((this.wa.data && this.wa.data.prizes.length) || 0) % pal.length] };
+                },
+                waPrizeEdit(p) { this.wa.pfErr = ''; this.wa.pf = { id: p.id, name: p.name, emoji: p.emoji, weight: p.weight, stock: p.stock == null ? '' : String(p.stock), is_active: !!p.is_active, sort_order: p.sort_order || 0, colorPick: p.color || '#e11d48', awarded: p.awarded }; },
+                async waPrizeSave() {
+                    const f = this.wa.pf; if (!f || this.wa.saving) return; this.wa.pfErr = '';
+                    const name = String(f.name || '').trim(), w = Number(f.weight), sRaw = String(f.stock == null ? '' : f.stock).trim();
+                    if (!name) { this.wa.pfErr = 'กรอกชื่อของรางวัล'; return; }
+                    if (!Number.isInteger(w) || w < 0 || w > 1000) { this.wa.pfErr = 'น้ำหนักโอกาสออกต้องเป็นเลข 0–1000'; return; }
+                    if (sRaw !== '' && (!/^\d+$/.test(sRaw))) { this.wa.pfErr = 'จำนวนต้องเป็นเลขจำนวนเต็มตั้งแต่ 0 ขึ้นไป (หรือเว้นว่าง = ไม่จำกัด)'; return; }
+                    if (sRaw !== '' && f.awarded != null && Number(sRaw) < f.awarded) { this.wa.pfErr = 'จำนวนต้องไม่น้อยกว่าที่แจกไปแล้ว (' + f.awarded + ')'; return; }
+                    this.wa.saving = true;
+                    try {
+                        await this.kcaApi('wheel_admin_prize_save', { method: 'POST', body: JSON.stringify({ id: f.id, name, emoji: f.emoji, color: f.colorPick, weight: w, stock: sRaw === '' ? '' : Number(sRaw), is_active: !!f.is_active, sort_order: Number(f.sort_order) || 0 }) });
+                        this.wa.pf = null;
+                        Swal.fire({ toast: true, position: 'top', icon: 'success', title: 'บันทึกของรางวัลแล้ว', showConfirmButton: false, timer: 1600 });
+                        this.wa.loading = false; await this.waReload();
+                    } catch (e) { this.wa.pfErr = (e && e.message) || 'บันทึกไม่สำเร็จ'; }
+                    finally { this.wa.saving = false; }
+                },
+                async waPrizeDelete(p) {
+                    const ask = await Swal.fire({ icon: 'warning', title: 'ลบของรางวัลนี้?', text: p.emoji + ' ' + p.name, showCancelButton: true, confirmButtonText: 'ลบ', cancelButtonText: 'ยกเลิก', confirmButtonColor: '#e11d48' });
+                    if (!ask.isConfirmed) return;
+                    try {
+                        await this.kcaApi('wheel_admin_prize_delete', { method: 'POST', body: JSON.stringify({ id: p.id }) });
+                        this.wa.loading = false; await this.waReload();
+                    } catch (e) {
+                        if (e && e.data && e.data.code === 'has_winners') await Swal.fire({ icon: 'info', title: 'ลบไม่ได้', text: 'มีผู้ได้รางวัลนี้แล้ว — ให้ปิดใช้งาน (แก้ไข → เอาติ๊ก "ใช้งาน" ออก) แทน', confirmButtonColor: '#e11d48' });
+                        else await Swal.fire({ icon: 'error', title: 'ลบไม่สำเร็จ', text: (e && e.message) || '' });
+                    }
+                },
+                async waWLoad(reset) {
+                    const w = this.wa.w, seq = ++w.seq;
+                    if (reset) w.page = 1;
+                    w.loading = true; w.err = '';
+                    try {
+                        const d = await this.kcaApi('wheel_admin_winners?status=' + encodeURIComponent(w.status) + '&q=' + encodeURIComponent(w.q || '') + '&page=' + w.page);
+                        if (seq !== w.seq) return;
+                        w.items = reset ? d.items : w.items.concat(d.items); w.total = d.total; w.hasMore = !!d.has_more;
+                    } catch (e) { if (seq === w.seq) w.err = 'โหลดรายชื่อผู้โชคดีไม่สำเร็จ: ' + ((e && e.message) || ''); }
+                    finally { if (seq === w.seq) w.loading = false; }
+                },
+                waWSet(st) { this.wa.w.status = st; this.waWLoad(true); },
+                waWSearch() { clearTimeout(this._waQt); this._waQt = setTimeout(() => this.waWLoad(true), 350); },
+                waWMore() { if (this.wa.w.loading || !this.wa.w.hasMore) return; this.wa.w.page++; this.waWLoad(false); },
+                async waClaim(r) {
+                    if (this.wa.busy) return; this.wa.busy = true;
+                    try {
+                        await this.kcaApi('wheel_admin_claim', { method: 'POST', body: JSON.stringify({ id: r.id, claimed: r.status !== 'claimed' }) });
+                        await Promise.all([this.waWLoad(true), this.kcaApi('wheel_admin_overview').then(d => { this.wa.data = d; }).catch(() => {})]);
+                    } catch (e) { Swal.fire({ icon: 'error', title: 'บันทึกไม่สำเร็จ', text: (e && e.message) || '' }); }
+                    finally { this.wa.busy = false; }
+                },
+                async waReset(r) {
+                    if (this.wa.busy) return;
+                    const ask = await Swal.fire({
+                        icon: 'warning', title: 'คืนสิทธิ์ให้บ้านนี้?', html: 'บ้าน ' + String(r.house_no || '—').replace(/[<>&]/g, '') + ' · ' + String(r.prize_name || '').replace(/[<>&]/g, '') + '<br><span style="font-size:12px;color:#64748b">ผลที่ได้จะถูกยกเลิก คืนจำนวนของรางวัล และบ้านนี้หมุนใหม่ได้อีก 1 ครั้ง</span>',
+                        input: 'text', inputPlaceholder: 'เหตุผล (ไม่บังคับ)', inputAttributes: { maxlength: 200, 'data-testid': 'wa-reset-reason' },
+                        showCancelButton: true, confirmButtonText: 'คืนสิทธิ์', cancelButtonText: 'ปิด', confirmButtonColor: '#e11d48'
+                    });
+                    if (!ask.isConfirmed) return;
+                    this.wa.busy = true;
+                    try {
+                        await this.kcaApi('wheel_admin_reset', { method: 'POST', body: JSON.stringify({ id: r.id, reason: String(ask.value || '').slice(0, 200) }) });
+                        Swal.fire({ toast: true, position: 'top', icon: 'success', title: 'คืนสิทธิ์แล้ว', showConfirmButton: false, timer: 1800 });
+                        this.wa.loading = false; await this.waReload();
+                    } catch (e) { Swal.fire({ icon: 'error', title: 'คืนสิทธิ์ไม่สำเร็จ', text: (e && e.message) || '' }); }
+                    finally { this.wa.busy = false; }
                 },
                 // ───────── 🎫 มอนิเตอร์บัตร QR ผู้มาติดต่อ (แอดมิน) ─────────
                 async openQrAdmin() { this.currentTab = 'qradmin'; await this.qaReload(); },
