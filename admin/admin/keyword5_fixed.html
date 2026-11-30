@@ -12146,6 +12146,74 @@ async function updateAllUserProfiles() {
             await loadInvoiceSettings();
         }
 
+        // ─── 🚦 เกณฑ์เดือนค้างค่าส่วนกลาง (ด่านใช้งาน) — อยู่ในหน้า "ตั้งค่าใบแจ้งหนี้" · บันทึกพร้อมปุ่มบันทึกหลัก ───
+        // visitor_pass_fee_block_months: ระงับรถ/QR ผู้มาติดต่อเมื่อค้าง ≥ N งวด (0 = ปิดด่าน) · keycard_fee_block_months: เตือน/บล็อกคีย์การ์ดเมื่อค้าง ≥ N งวด
+        // wheel_max_arrears_months: วงล้อของขวัญ — หมุนได้เมื่อค้าง ≤ N งวด (ความหมายกลับด้าน) · server อ่านค่าเหล่านี้สดทุกครั้ง (ไม่ต้อง deploy) และถ้าค่าเสียจะถอยกลับค่าเริ่มต้น 3
+        const GATE_FIELDS = [
+            { key: 'visitor_pass_fee_block_months', id: 'visitor', label: 'ผู้มาติดต่อ (QR + รถ)', min: 0, max: 24, def: 3 },
+            { key: 'keycard_fee_block_months', id: 'keycard', label: 'คีย์การ์ด', min: 1, max: 24, def: 3 },
+            { key: 'wheel_max_arrears_months', id: 'wheel', label: 'วงล้อของขวัญ', min: 0, max: 24, def: 3 }
+        ];
+        let GATE_ORIG = {};
+        function gateEffective(raw, f) {
+            const t = String(raw == null ? '' : raw).trim();
+            return /^\d{1,2}$/.test(t) && +t >= f.min && +t <= f.max ? +t : f.def;
+        }
+        function gateParse(f) {
+            const el = document.getElementById('gate-' + f.id);
+            const t = String(el ? el.value : '').trim();
+            if (!/^\d{1,2}$/.test(t) || +t < f.min || +t > f.max) return null;
+            return +t;
+        }
+        function gatePreviewText(f, n) {
+            if (n == null) return '⚠️ กรอกจำนวนเต็ม ' + f.min + '–' + f.max;
+            if (f.id === 'visitor') return n === 0
+                ? '🔓 ปิดด่าน — ผู้มาติดต่อออก QR/ผ่านรถได้ทุกบ้าน แม้ค้างค่าส่วนกลาง'
+                : '🚫 บ้านที่ค้าง ' + n + ' งวดขึ้นไป ออก QR/ผ่านรถผู้มาติดต่อไม่ได้ · ค้างไม่เกิน ' + (n - 1) + ' งวดยังใช้ได้';
+            if (f.id === 'keycard') return '🚫 บ้านที่ค้าง ' + n + ' งวดขึ้นไป ขึ้นแจ้งเตือนในหน้าจัดการคีย์การ์ดให้บล็อกบัตร · ค้างไม่เกิน ' + (n - 1) + ' งวดไม่ถูกเตือน';
+            return n === 0
+                ? '🎡 ต้องไม่ค้างเลยจึงหมุนวงล้อได้'
+                : '🎡 ค้างได้ไม่เกิน ' + n + ' งวดหมุนได้ · ค้าง ' + (n + 1) + ' งวดขึ้นไปหมุนไม่ได้';
+        }
+        function gateUpdatePreview() {
+            GATE_FIELDS.forEach(f => { const e = document.getElementById('gate-pv-' + f.id); if (e) e.textContent = gatePreviewText(f, gateParse(f)); });
+        }
+        function gateCardHtml(s) {
+            GATE_ORIG = {};
+            GATE_FIELDS.forEach(f => { GATE_ORIG[f.key] = s[f.key]; });
+            const row = (f, hint) => {
+                const n = gateEffective(s[f.key], f);
+                return '<div class="rounded-2xl bg-slate-50 border border-slate-100 p-3">' +
+                    '<div class="flex items-center justify-between gap-3">' +
+                    '<label for="gate-' + f.id + '" class="text-sm font-bold text-slate-700">' + f.label + '</label>' +
+                    '<div class="flex items-center gap-2"><input id="gate-' + f.id + '" data-testid="gate-' + f.id + '" type="number" inputmode="numeric" min="' + f.min + '" max="' + f.max + '" step="1" value="' + n + '" oninput="gateUpdatePreview()" class="w-20 border border-slate-200 rounded-xl px-3 py-2 text-sm text-center font-bold outline-none focus:ring-2 focus:ring-blue-200"><span class="text-xs text-slate-500">งวด</span></div></div>' +
+                    '<div class="text-[11px] text-slate-400 mt-1">' + hint + '</div>' +
+                    '<div id="gate-pv-' + f.id + '" data-testid="gate-pv-' + f.id + '" class="text-xs font-bold text-slate-600 mt-1.5">' + escapeHtml(gatePreviewText(f, n)) + '</div></div>';
+            };
+            return '<div class="glass rounded-3xl p-5 mb-5" data-testid="gate-card">' +
+                '<div class="flex items-center gap-3 mb-1"><span class="text-2xl">🚦</span>' +
+                '<div><div class="font-bold text-slate-800">เกณฑ์เดือนค้างค่าส่วนกลาง (เงื่อนไขการใช้งาน)</div>' +
+                '<div class="text-xs text-slate-500">นับงวดที่ค้างถึงเดือนปัจจุบันรวมเดือนนี้ · มีผลทันทีหลังกด "บันทึกการตั้งค่า" ด้านล่าง</div></div></div>' +
+                '<div class="space-y-3 mt-3">' +
+                row(GATE_FIELDS[0], 'ระงับเมื่อค้าง “ตั้งแต่กี่งวดขึ้นไป” · ใส่ 0 = ปิดด่าน (0–24) · ใช้กับ QR ผู้มาติดต่อและรถผู้มาติดต่อ') +
+                row(GATE_FIELDS[1], 'เตือนให้บล็อกเมื่อค้าง “ตั้งแต่กี่งวดขึ้นไป” (1–24)') +
+                row(GATE_FIELDS[2], 'หมุนได้เมื่อค้าง “ไม่เกินกี่งวด” (0–24) · ความหมายกลับกับสองข้อบน · ตั้งที่หน้าวงล้อใน CRM ได้เช่นกัน (ค่าที่บันทึกทีหลังใช้ผล)') +
+                '</div></div>';
+        }
+        // คืน {ok:true, upserts:[...]} (เฉพาะค่าที่เปลี่ยน) หรือ {ok:false, err, id} — ใช้ก่อนบันทึก: ถ้าไม่ผ่านจะไม่บันทึกอะไรทั้งหมด
+        function gateCollect() {
+            const upserts = [];
+            for (const f of GATE_FIELDS) {
+                if (!document.getElementById('gate-' + f.id)) continue;
+                const n = gateParse(f);
+                if (n == null) return { ok: false, id: 'gate-' + f.id, err: 'เกณฑ์เดือน "' + f.label + '" ต้องเป็นจำนวนเต็ม ' + f.min + '–' + f.max };
+                const raw = GATE_ORIG[f.key];
+                const changed = raw === undefined || raw === null ? n !== f.def : String(raw).trim() !== String(n);
+                if (changed) upserts.push({ key: f.key, value: String(n) });
+            }
+            return { ok: true, upserts };
+        }
+
         async function loadInvoiceSettings() {
             const { data } = await supabaseClient.from('payment_settings').select('key,value');
             const s = {};
@@ -12186,6 +12254,7 @@ async function updateAllUserProfiles() {
                 inp('fee_unit','หน่วย (ต่อ)',s.fee_unit||'เดือน','เดือน') +
                 inp('late_fee','ค่าปรับล่าช้า/วัน (บาท)',s.late_fee||'0','0','number') +
                 '</div></div>' +
+                gateCardHtml(s) +
                 '<div class="glass rounded-3xl p-5 mb-5">' +
                 '<div class="flex items-center gap-3 mb-4"><span class="text-2xl">💬</span>' +
                 '<div><div class="font-bold text-slate-800">หมายเหตุในใบแจ้งหนี้</div></div></div>' +
@@ -12209,15 +12278,19 @@ async function updateAllUserProfiles() {
         }
 
         async function saveInvoiceSettings(btn) {
+            const gate = gateCollect();
+            if (!gate.ok) { showToast(gate.err, 'error'); const ge = document.getElementById(gate.id); if (ge) { ge.scrollIntoView({ block: 'center' }); ge.focus(); } return; }
             setBtnLoading(btn,true);
             const fields = ['village_name','juristic_name','address','contact_phone',
                             'bank_name','account_name','account_no',
                             'amount','due_day','fee_unit','late_fee','footer_note',
                             'chairman_name','land_office_name'];
-            const upserts = fields.map(k=>{const el=document.getElementById('invs-'+k);return el?{key:k,value:el.value?.trim()}:null;}).filter(Boolean);
+            const upserts = fields.map(k=>{const el=document.getElementById('invs-'+k);return el?{key:k,value:el.value?.trim()}:null;}).filter(Boolean).concat(gate.upserts);
             const { error } = await supabaseClient.from('payment_settings').upsert(upserts,{onConflict:'key'});
             setBtnLoading(btn,false);
-            error ? showToast('บันทึกไม่สำเร็จ: '+error.message,'error') : showToast('✅ บันทึกสำเร็จ','success');
+            if (error) { showToast('บันทึกไม่สำเร็จ: '+error.message,'error'); return; }
+            gate.upserts.forEach(u => { GATE_ORIG[u.key] = u.value; });   // ครั้งต่อไปเทียบกับค่าที่เพิ่งบันทึก
+            showToast('✅ บันทึกสำเร็จ','success');
         }
 
         // ─── REWARDS MANAGEMENT ─────────────────────────────
