@@ -4041,7 +4041,7 @@
                     <button @click="kcaBulkUploaded()" :disabled="kcaBusy" data-testid="kca-bulk-upload" class="px-3 py-2 rounded-xl bg-sky-500 text-white text-xs font-bold active:scale-95 disabled:opacity-50 whitespace-nowrap"><i class="fa-solid fa-tower-broadcast"></i> อัพลงบอร์ดแล้วทั้งหมด</button>
                 </div>
 
-                <div v-if="kcaPickable.length && kcaFilter !== 'fee'" class="mb-3 flex items-center gap-2 text-xs" data-testid="kca-pick-row">
+                <div v-if="kcaPickable.length && kcaFilter !== 'fee' && !kcaBlkMode" class="mb-3 flex items-center gap-2 text-xs" data-testid="kca-pick-row">
                     <button @click="kcaPickAll()" data-testid="kca-pick-all" class="px-3 py-2 rounded-xl bg-white shadow-sm font-bold text-emerald-700 border border-emerald-200 active:scale-95"><i class="fa-solid fa-check-double"></i> {{ kcaAllPicked ? 'ยกเลิกเลือกทั้งหมด' : 'เลือกทั้งหมดที่รออนุมัติ (' + kcaPickable.length + ')' }}</button>
                     <span class="text-slate-400">ติ๊กช่องซ้ายของบัตร หรือกดดูรูปแล้วกด "เลือกไว้อนุมัติ"</span>
                 </div>
@@ -4056,9 +4056,37 @@
                     <div class="flex-1 min-w-0 text-slate-500" data-testid="kca-summary">แสดง <b class="text-slate-800">{{ kcaFiltered.length }}</b> จาก {{ kcaCards.length }} ใบ<span v-if="kcaFlagF"> · {{ (kcaFlagPills.find(p => p.key === kcaFlagF) || {}).label }}</span>
                         <button v-if="kcaFilterActive || kcaSort !== 'auto'" @click="kcaClearFilters()" data-testid="kca-clear" class="ml-1 font-bold text-amber-600 underline">ล้างตัวกรอง</button></div>
                     <button v-if="kcaFiltered.length" @click="kcaCopyHouses()" data-testid="kca-copy-houses" class="px-2.5 py-1.5 rounded-lg bg-white shadow-sm text-slate-600 font-bold whitespace-nowrap active:scale-95" title="คัดลอกบ้านเลขที่ของรายการที่แสดง"><i class="fa-regular fa-copy"></i> คัดลอกบ้าน</button>
-                    <select v-model="kcaSort" @change="kcaPage = 1" data-testid="kca-sort" class="px-2 py-1.5 rounded-lg bg-white shadow-sm text-slate-600 font-bold outline-none max-w-[7.5rem]">
-                        <option value="auto">เรียง: อัตโนมัติ</option><option value="house">บ้านเลขที่</option><option value="newest">ล่าสุดก่อน</option><option value="oldest">เก่าสุดก่อน</option><option value="fee">ค้างมากสุด</option>
+                    <button v-if="kcaCards.some(c => kcaFeeCanBlock(c))" @click="kcaToggleBlkMode()" data-testid="kca-blkmode" :aria-pressed="kcaBlkMode"
+                            class="px-2.5 py-1.5 rounded-lg font-bold whitespace-nowrap active:scale-95 border" :class="kcaBlkMode ? 'bg-red-600 border-red-600 text-white' : 'bg-white border-transparent shadow-sm text-red-600'"><i class="fa-solid fa-square-check"></i> {{ kcaBlkMode ? 'ออกจากโหมดเลือก' : 'เลือกหลายใบ' }}</button>
+                </div>
+
+                <!-- ↕️ จัดเรียง -->
+                <div class="mb-3 flex items-center gap-2" data-testid="kca-sort-row">
+                    <label for="kca-sort" class="text-[11px] font-bold text-slate-500 whitespace-nowrap px-1"><i class="fa-solid fa-arrow-down-wide-short"></i> จัดเรียง</label>
+                    <select id="kca-sort" v-model="kcaSort" @change="kcaPage = 1" data-testid="kca-sort" class="flex-1 min-w-0 px-3 py-2 rounded-xl bg-white shadow-sm text-[13px] text-slate-700 font-bold outline-none focus:ring-2 focus:ring-amber-300">
+                        <option value="auto">อัตโนมัติ (ตามสถานะที่เลือก)</option>
+                        <optgroup label="บ้านเลขที่">
+                            <option value="house">บ้านเลขที่ น้อย → มาก</option><option value="house_desc">บ้านเลขที่ มาก → น้อย</option>
+                        </optgroup>
+                        <optgroup label="ค้างค่าส่วนกลาง">
+                            <option value="fee">ค้างมาก → น้อย</option><option value="fee_asc">ค้างน้อย → มาก</option>
+                        </optgroup>
+                        <optgroup label="วันที่">
+                            <option value="newest">ล่าสุดก่อน</option><option value="oldest">เก่าสุดก่อน</option>
+                        </optgroup>
+                        <optgroup label="อื่นๆ">
+                            <option value="status">สถานะบัตร (ถูกบล็อก → รอยืนยัน → ใช้งาน)</option><option value="holder">ชื่อผู้ใช้บัตร ก → ฮ</option><option value="number">เลขบัตร (ชุดหน้า)</option>
+                        </optgroup>
                     </select>
+                </div>
+
+                <!-- ⛔ โหมดเลือกหลายใบเพื่อบล็อก -->
+                <div v-if="kcaBlkMode" class="mb-3 p-3 rounded-2xl bg-red-50 border border-red-200" data-testid="kca-blk-panel">
+                    <div class="text-[11px] text-red-800 leading-snug mb-2">ติ๊กช่องซ้ายของบัตรที่ต้องการบล็อก (เลือกได้ครั้งละไม่เกิน 200 ใบ) แล้วกด "บล็อกที่เลือก" ด้านล่างจอ — บัตรที่ถูกบล็อกอยู่แล้ว/ระงับแล้วจะไม่มีช่องติ๊ก</div>
+                    <div class="flex flex-wrap gap-2 text-xs">
+                        <button @click="kcaBlkPickAll()" data-testid="kca-blk-all" class="px-3 py-2 rounded-xl bg-white shadow-sm font-bold text-red-700 border border-red-200 active:scale-95"><i class="fa-solid fa-check-double"></i> {{ kcaBlkAllPicked ? 'ยกเลิกเลือกทั้งหมด' : 'เลือกทั้งหมดที่แสดง (' + kcaBlkSelectable.length + ')' }}</button>
+                        <button v-if="kcaBlkShould.length" @click="kcaBlkPickShould()" data-testid="kca-blk-should" class="px-3 py-2 rounded-xl bg-white shadow-sm font-bold text-red-700 border border-red-200 active:scale-95"><i class="fa-solid fa-triangle-exclamation"></i> เลือกเฉพาะที่ควรบล็อก ({{ kcaBlkShould.length }})</button>
+                    </div>
                 </div>
 
                 <div v-if="kcaLoading && !kcaCards.length" class="py-16 text-center text-slate-400"><i class="fa-solid fa-spinner fa-spin text-2xl"></i><div class="text-xs mt-2">กำลังโหลด...</div></div>
@@ -4068,10 +4096,13 @@
 
                 <div class="space-y-3" data-testid="kca-list">
                     <div v-for="c in kcaShown" :key="c.id" class="flex items-center gap-2">
-                    <button v-if="kcaCanPick(c)" @click.stop="kcaTogglePick(c)" :data-testid="'kca-pick-' + c.id" :aria-pressed="!!kcaPick[c.id]" :aria-label="'เลือกบัตรบ้าน ' + c.house_number"
+                    <button v-if="kcaBlkMode && kcaFeeCanBlock(c)" @click.stop="kcaBlkToggle(c)" :data-testid="'kca-blk-' + c.id" :aria-pressed="!!kcaBlk[c.id]" :aria-label="'เลือกบล็อกบัตรบ้าน ' + c.house_number"
+                            class="w-9 h-9 flex-shrink-0 rounded-xl border-2 flex items-center justify-center text-base active:scale-90 transition" :class="kcaBlk[c.id] ? 'bg-red-600 border-red-600 text-white' : 'bg-white border-slate-300 text-transparent'"><i class="fa-solid fa-check"></i></button>
+                    <div v-else-if="kcaBlkMode" class="w-9 flex-shrink-0" aria-hidden="true"></div>
+                    <button v-else-if="kcaCanPick(c)" @click.stop="kcaTogglePick(c)" :data-testid="'kca-pick-' + c.id" :aria-pressed="!!kcaPick[c.id]" :aria-label="'เลือกบัตรบ้าน ' + c.house_number"
                             class="w-9 h-9 flex-shrink-0 rounded-xl border-2 flex items-center justify-center text-base active:scale-90 transition" :class="kcaPick[c.id] ? 'bg-emerald-500 border-emerald-500 text-white' : 'bg-white border-slate-300 text-transparent'"><i class="fa-solid fa-check"></i></button>
                     <button @click="openKcaDetail(c)" :data-testid="'kca-card-' + c.id"
-                            class="flex-1 min-w-0 text-left glass-card p-3 flex gap-3 items-stretch active:scale-[0.99] transition-transform" :class="kcaPick[c.id] ? 'ring-2 ring-emerald-400' : ''">
+                            class="flex-1 min-w-0 text-left glass-card p-3 flex gap-3 items-stretch active:scale-[0.99] transition-transform" :class="kcaBlkMode ? (kcaBlk[c.id] ? 'ring-2 ring-red-500' : '') : (kcaPick[c.id] ? 'ring-2 ring-emerald-400' : '')">
                         <div class="w-20 h-20 rounded-xl bg-slate-100 overflow-hidden flex-shrink-0 flex items-center justify-center text-slate-300">
                             <img v-if="c.img" :src="c.img" class="w-full h-full object-cover" loading="lazy" alt="">
                             <i v-else class="fa-solid fa-image text-2xl"></i>
@@ -4095,7 +4126,7 @@
                 </div>
                 <button v-if="kcaFiltered.length > kcaShown.length" @click="kcaPage++" class="w-full mt-3 py-3 rounded-2xl bg-white shadow-sm text-sm font-bold text-slate-600">แสดงเพิ่ม ({{ kcaFiltered.length - kcaShown.length }})</button>
                 <div v-if="kcaTruncated" class="mt-3 text-[11px] text-amber-700 text-center">แสดงเฉพาะ 10,000 ใบล่าสุด</div>
-                <div v-if="kcaPickIds.length" class="h-24" aria-hidden="true"></div>
+                <div v-if="kcaPickIds.length || (kcaBlkMode && kcaBlkIds.length)" class="h-24" aria-hidden="true"></div>
             </div>
         </div>
 
@@ -5529,11 +5560,20 @@
         </div>
 
         <!-- ✅ แถบอนุมัติหลายใบ (เลือกจากรายการ/จากหน้ารูปบัตร) -->
-        <div v-if="currentTab === 'kcadmin' && kcaPickIds.length && !kcaSel" class="fixed left-0 right-0 bottom-4 z-[44] px-4" data-testid="kca-pick-bar">
+        <div v-if="currentTab === 'kcadmin' && kcaPickIds.length && !kcaSel && !kcaBlkMode" class="fixed left-0 right-0 bottom-4 z-[44] px-4" data-testid="kca-pick-bar">
             <div class="max-w-lg mx-auto bg-slate-900 text-white rounded-2xl shadow-2xl p-3 flex items-center gap-2">
                 <div class="flex-1 min-w-0 text-sm font-bold">เลือกแล้ว <span data-testid="kca-pick-count">{{ kcaPickIds.length }}</span> ใบ</div>
                 <button @click="kcaClearPick()" data-testid="kca-pick-clear" class="px-3 py-2 rounded-xl bg-white/10 text-xs font-bold active:scale-95">ล้าง</button>
                 <button @click="kcaBulkApprove()" :disabled="kcaBusy" data-testid="kca-bulk-approve" class="px-4 py-2.5 rounded-xl bg-emerald-500 text-white text-sm font-extrabold active:scale-95 disabled:opacity-50 whitespace-nowrap"><i class="fa-solid fa-circle-check"></i> อนุมัติที่เลือก</button>
+            </div>
+        </div>
+
+        <!-- ⛔ แถบบล็อกหลายใบ (โหมดเลือกหลายใบ) -->
+        <div v-if="currentTab === 'kcadmin' && kcaBlkMode && kcaBlkIds.length && !kcaSel" class="fixed left-0 right-0 bottom-4 z-[44] px-4" data-testid="kca-blk-bar">
+            <div class="max-w-lg mx-auto bg-slate-900 text-white rounded-2xl shadow-2xl p-3 flex items-center gap-2">
+                <div class="flex-1 min-w-0 text-sm font-bold">เลือกแล้ว <span data-testid="kca-blk-count">{{ kcaBlkIds.length }}</span> ใบ</div>
+                <button @click="kcaBlkClear()" data-testid="kca-blk-clear" class="px-3 py-2 rounded-xl bg-white/10 text-xs font-bold active:scale-95">ล้าง</button>
+                <button @click="kcaMultiBlock()" :disabled="kcaBusy" data-testid="kca-blk-go" class="px-4 py-2.5 rounded-xl bg-red-600 text-white text-sm font-extrabold active:scale-95 disabled:opacity-50 whitespace-nowrap"><i class="fa-solid fa-ban"></i> บล็อกที่เลือก</button>
             </div>
         </div>
 
@@ -6304,7 +6344,7 @@ ${tl ? `<table class="tl"><tr><th>#</th><th>เวลา</th><th>ผู้ดำ
                     // ─── 🪪 ADMIN: จัดการคีย์การ์ด ───
                     kcaLoading: false, kcaError: null, kcaCards: [], kcaReasons: { cancel: [], fix: [], reconfirm: [], roles: [], delete: [], move: [] }, kcaMigrated: null, kcaTruncated: false, kcaLoaded: false, kcaSeq: 0,
                     kcaFee: { checked: null, threshold: 3, migrated: null }, kcaFeeSub: 'all',
-                    kcaFilter: 'all', kcaFlagF: '', kcaSort: 'auto', kcaQuery: '', kcaPage: 1, kcaPick: {}, kcaSel: null, kcaEdit: { front: '', back: '', holder: '' }, kcaBusy: false,
+                    kcaFilter: 'all', kcaFlagF: '', kcaSort: 'auto', kcaQuery: '', kcaPage: 1, kcaPick: {}, kcaBlkMode: false, kcaBlk: {}, kcaSel: null, kcaEdit: { front: '', back: '', holder: '' }, kcaBusy: false,
                     kcaHistOpen: false, kcaHist: [], kcaHistLoading: false, kcaNl: { open: false, loading: false, data: null, err: null, id: null }, kcaPendingBadge: 0, kcaDupSheet: false, kcaDupTab: 'front', kcaDupCancelled: false,
                     // ─── 🏘️ ADMIN: ทะเบียนบ้าน & สมาชิก ───
                     mrgQuery: '', mrgSoi: '', mrgLiving: '', mrgFilter: 'all', mrgPage: 1, mrgLoading: false, mrgError: null, mrgData: null, mrgSeq: 0, mrgTimer: null,
@@ -6618,7 +6658,20 @@ ${tl ? `<table class="tl"><tr><th>#</th><th>เวลา</th><th>ผู้ดำ
                     if (so && so !== 'auto') {   // แอดมินเลือกเรียงเอง → ใช้แทนการเรียงอัตโนมัติ
                         const ts = (c) => String(c.submitted_at || c.created_at || '');
                         const hn = (a, b) => String(a.house_number).localeCompare(String(b.house_number), 'th', { numeric: true });
-                        rows = rows.slice().sort(so === 'house' ? hn : so === 'newest' ? (a, b) => ts(b).localeCompare(ts(a)) : so === 'oldest' ? (a, b) => ts(a).localeCompare(ts(b)) : so === 'fee' ? (a, b) => ((b.fee_months || 0) - (a.fee_months || 0)) || hn(a, b) : hn);
+                        const stOrder = { fee_blocked: 0, pending: 1, reviewing: 2, active: 3, uploaded: 4, cancelled: 5 };
+                        const so2 = (c) => (c.status in stOrder ? stOrder[c.status] : 9);
+                        const holderOf = (c) => String(c.holder_name || '').trim();
+                        const fOf = (c) => this.kcStored(c.front_number, 10);
+                        const cmp = {
+                            house: hn, house_desc: (a, b) => hn(b, a),
+                            newest: (a, b) => ts(b).localeCompare(ts(a)), oldest: (a, b) => ts(a).localeCompare(ts(b)),
+                            fee: (a, b) => ((b.fee_months || 0) - (a.fee_months || 0)) || hn(a, b),
+                            fee_asc: (a, b) => ((a.fee_months || 0) - (b.fee_months || 0)) || hn(a, b),
+                            status: (a, b) => (so2(a) - so2(b)) || hn(a, b),
+                            holder: (a, b) => { const x = holderOf(a), y = holderOf(b); return (!x - !y) || x.localeCompare(y, 'th') || hn(a, b); },   // ไม่ระบุชื่ออยู่ท้ายสุด
+                            number: (a, b) => { const x = fOf(a), y = fOf(b); return (!x - !y) || x.localeCompare(y) || hn(a, b); },
+                        }[so] || hn;
+                        rows = rows.slice().sort(cmp);
                         return rows;
                     }
                     if (f === 'fee') {   // ค้างมากสุดอยู่บน · ควรบล็อก (ยังไม่ได้บล็อก) ก่อนบล็อกแล้ว
@@ -6668,6 +6721,11 @@ ${tl ? `<table class="tl"><tr><th>#</th><th>เวลา</th><th>ผู้ดำ
                 kcaFilterActive() { return this.kcaFilter !== 'all' || !!this.kcaFlagF || !!String(this.kcaQuery || '').trim(); },
                 // ✅ เลือกหลายใบเพื่ออนุมัติ: เฉพาะบัตร "รอยืนยัน/รอตรวจสอบ"
                 kcaPickable() { return this.kcaFiltered.filter(c => this.kcaCanPick(c)); },
+                // ⛔ โหมดเลือกหลายใบเพื่อบล็อก (แยกจากการเลือกเพื่ออนุมัติ)
+                kcaBlkSelectable() { return this.kcaFiltered.filter(c => this.kcaFeeCanBlock(c)); },
+                kcaBlkShould() { return this.kcaFiltered.filter(c => this.kcaFeeShould(c)); },
+                kcaBlkIds() { const ok = new Set(this.kcaCards.filter(c => this.kcaFeeCanBlock(c)).map(c => String(c.id))); return Object.keys(this.kcaBlk).filter(id => this.kcaBlk[id] && ok.has(id)); },
+                kcaBlkAllPicked() { return this.kcaBlkSelectable.length > 0 && this.kcaBlkSelectable.every(c => this.kcaBlk[c.id]); },
                 kcaPickIds() { const ok = new Set(this.kcaCards.filter(c => this.kcaCanPick(c)).map(c => String(c.id))); return Object.keys(this.kcaPick).filter(id => this.kcaPick[id] && ok.has(id)); },
                 kcaAllPicked() { return this.kcaPickable.length > 0 && this.kcaPickable.every(c => this.kcaPick[c.id]); },
                 kcaEditDirty() {
@@ -12112,6 +12170,68 @@ ${tl ? `<table class="tl"><tr><th>#</th><th>เวลา</th><th>ผู้ดำ
                 kcaTogglePick(c) { if (!this.kcaCanPick(c)) return; const m = Object.assign({}, this.kcaPick); if (m[c.id]) delete m[c.id]; else m[c.id] = true; this.kcaPick = m; },
                 kcaPickAll() { const m = Object.assign({}, this.kcaPick); if (this.kcaAllPicked) this.kcaPickable.forEach(c => { delete m[c.id]; }); else this.kcaPickable.forEach(c => { m[c.id] = true; }); this.kcaPick = m; },
                 kcaClearPick() { this.kcaPick = {}; },
+                // ⛔ เลือกหลายใบเพื่อบล็อก
+                kcaToggleBlkMode() { this.kcaBlkMode = !this.kcaBlkMode; if (this.kcaBlkMode) this.kcaPick = {}; else this.kcaBlk = {}; },
+                kcaBlkLimitMsg() { Swal.fire({ icon: 'info', title: 'เลือกได้ครั้งละไม่เกิน 200 ใบ', text: 'บล็อกชุดนี้ให้เสร็จก่อน แล้วเลือกชุดต่อไป', timer: 2200, showConfirmButton: false }); },
+                kcaBlkToggle(c) {
+                    if (!this.kcaFeeCanBlock(c)) return;
+                    const m = Object.assign({}, this.kcaBlk);
+                    if (m[c.id]) delete m[c.id];
+                    else { if (this.kcaBlkIds.length >= 200) return this.kcaBlkLimitMsg(); m[c.id] = true; }
+                    this.kcaBlk = m;
+                },
+                kcaBlkPickAll() {
+                    const m = Object.assign({}, this.kcaBlk);
+                    if (this.kcaBlkAllPicked) { this.kcaBlkSelectable.forEach(c => { delete m[c.id]; }); this.kcaBlk = m; return; }
+                    let n = this.kcaBlkIds.length, over = false;
+                    for (const c of this.kcaBlkSelectable) { if (m[c.id]) continue; if (n >= 200) { over = true; break; } m[c.id] = true; n++; }
+                    this.kcaBlk = m; if (over) this.kcaBlkLimitMsg();
+                },
+                kcaBlkPickShould() {
+                    const m = {}; let over = false;
+                    for (const c of this.kcaBlkShould) { if (Object.keys(m).length >= 200) { over = true; break; } m[c.id] = true; }
+                    this.kcaBlk = m; if (over) this.kcaBlkLimitMsg();
+                },
+                kcaBlkClear() { this.kcaBlk = {}; },
+                // ⛔ บล็อกทุกใบที่ติ๊กเลือก — ใบที่ถึงเกณฑ์บล็อกได้เลย · ใบที่ยังไม่ถึงเกณฑ์/ตรวจไม่ได้ ต้องติ๊กยืนยันเองถึงจะบล็อก (ไม่ติ๊ก = เซิร์ฟเวอร์ข้าม) · หมายเหตุ/แจ้ง LINE ได้
+                async kcaMultiBlock() {
+                    if (this.kcaBusy) return;
+                    const rows = this.kcaCards.filter(c => this.kcaFeeCanBlock(c) && this.kcaBlk[c.id]).slice(0, 200);
+                    if (!rows.length) return;
+                    const th = Number(this.kcaFee.threshold) || 3;
+                    const over = rows.filter(c => this.kcaFeeShould(c)), below = rows.filter(c => !this.kcaFeeShould(c));
+                    const houses = Array.from(new Set(rows.map(c => String(c.house_number)))), upl = rows.filter(c => c.status === 'uploaded').length;
+                    const { isConfirmed, value } = await Swal.fire({
+                        title: `บล็อก ${rows.length} ใบ?`, icon: 'warning', showCancelButton: true, focusConfirm: false, confirmButtonColor: '#dc2626', confirmButtonText: 'บล็อกที่เลือก', cancelButtonText: 'ยกเลิก',
+                        html: `<div style="font-size:13px;text-align:left;line-height:1.55;color:#475569">บ้าน: <b>${this.kcaEsc(houses.slice(0, 12).join(', '))}${houses.length > 12 ? ' …' : ''}</b>
+                               <div style="margin-top:6px">ถึงเกณฑ์ ${th} เดือน: <b style="color:#b91c1c">${over.length}</b> ใบ${below.length ? ` · ยังไม่ถึงเกณฑ์/ตรวจเดือนค้างไม่ได้: <b style="color:#b45309">${below.length}</b> ใบ` : ''}</div>
+                               ${upl ? `<div style="margin-top:6px"><b style="color:#c2410c">⚠️ ${upl} ใบอัพลงบอร์ดแล้ว — ต้องลบออกจากบอร์ดเอง</b></div>` : ''}</div>
+                               ${below.length ? `<label style="display:flex;align-items:flex-start;gap:10px;margin-top:10px;padding:10px 12px;border:1px solid #fde68a;background:#fffbeb;border-radius:12px;text-align:left;cursor:pointer">
+                                   <input type="checkbox" id="kca-blk-force" data-testid="kca-blk-force" style="width:20px;height:20px;margin-top:1px;accent-color:#d97706;flex:none">
+                                   <span style="font-size:13px;line-height:1.45"><b>บล็อกใบที่ยังไม่ถึงเกณฑ์ด้วย (ฉันยืนยันเอง)</b><br><span style="font-size:11.5px;color:#92400e">ไม่ติ๊ก = ระบบข้าม ${below.length} ใบนั้น และบล็อกเฉพาะที่ถึงเกณฑ์</span></span></label>` : ''}
+                               <textarea id="kca-blk-note" class="swal2-textarea" maxlength="300" placeholder="หมายเหตุ (ไม่บังคับ — บันทึกไว้ในทุกบัตรที่บล็อก)" style="margin:10px 0 0;width:100%;font-size:13px"></textarea>
+                               <label style="display:flex;align-items:flex-start;gap:10px;margin-top:10px;padding:10px 12px;border:1px solid #fecaca;background:#fef2f2;border-radius:12px;text-align:left;cursor:pointer">
+                                   <input type="checkbox" id="kca-blk-notify" data-testid="kca-blk-notify" style="width:20px;height:20px;margin-top:1px;accent-color:#dc2626;flex:none">
+                                   <span style="font-size:13px;line-height:1.45"><b>ส่งแจ้งเตือน LINE ถึงลูกบ้าน</b><br><span style="font-size:11.5px;color:#64748b">ส่งบ้านละ 1 ข้อความ (ไม่ติ๊ก = ลูกบ้านเห็นในแอปเท่านั้น)</span></span></label>`,
+                        preConfirm: () => {
+                            const force = !!(document.getElementById('kca-blk-force') || {}).checked;
+                            if (!over.length && !force) { Swal.showValidationMessage('ไม่มีบัตรที่ถึงเกณฑ์ — ติ๊ก "บล็อกใบที่ยังไม่ถึงเกณฑ์ด้วย" ถ้าต้องการบล็อกจริง'); return false; }
+                            return { note: (document.getElementById('kca-blk-note').value || '').trim(), notify: !!document.getElementById('kca-blk-notify').checked, force };
+                        }
+                    });
+                    if (!isConfirmed) return;
+                    this.kcaBusy = true;
+                    try {
+                        const d = await this.kcaApi('keycard_admin_action', { method: 'POST', body: JSON.stringify({ action: 'fee_block_bulk', ids: rows.map(c => c.id), notify: value.notify, force: value.force, note: value.note || undefined }) });
+                        const m = Object.assign({}, this.kcaBlk); (d.blocked_ids || []).forEach(id => { delete m[id]; }); this.kcaBlk = m;   // ใบที่ถูกข้ามยังคงติ๊กไว้ให้เห็น
+                        const why = (d.skipped_detail || []).slice(0, 6).map(x => `• ${this.kcaEsc(x.house ? 'บ้าน ' + x.house : 'id ' + x.id)}: ${this.kcaEsc(x.reason)}`).join('<br>');
+                        await Swal.fire({ icon: d.skipped ? 'warning' : 'success', title: `บล็อกแล้ว ${d.blocked} ใบ`, timer: d.skipped ? undefined : 1800, showConfirmButton: !!d.skipped,
+                            html: (d.skipped ? `<div style="font-size:13px;text-align:left;line-height:1.6"><b>ข้าม ${d.skipped} ใบ</b><br>${why}${d.skipped > 6 ? '<br>…' : ''}</div>` : '') + (d.was_uploaded ? `<div style="font-size:12px;color:#c2410c;margin-top:6px">⚠️ ${d.was_uploaded} ใบอัพลงบอร์ดแล้ว — อย่าลืมลบออกจากบอร์ด</div>` : '') });
+                        this.kcaBusy = false;
+                        await this.loadKcAdmin();
+                    } catch (e) { Swal.fire('ไม่สำเร็จ', e.message, 'error'); }
+                    finally { this.kcaBusy = false; }
+                },
                 // ✅ อนุมัติทุกใบที่เลือก (server ข้ามใบที่เลขไม่ครบ/ซ้ำ/สถานะเปลี่ยน แล้วบอกเหตุผล) — ไม่ส่ง LINE
                 async kcaBulkApprove() {
                     if (this.kcaBusy) return;
