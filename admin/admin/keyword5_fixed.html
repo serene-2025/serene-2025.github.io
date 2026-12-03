@@ -18545,6 +18545,8 @@ const CAR_PER_PAGE = 30;
         let ownershipMode = 'claims';          // 'claims' = ตรวจชื่อ-โฉนด | 'docs' = เอกสารยืนยัน (ownership.html)
         let ownerClaimStatusFilter = 'pending';
         let ownerClaimPendingCount = null;
+        let ownershipSearch = '';              // 🔍 คำค้นหา (ใช้ร่วมทุกแท็บของหน้านี้)
+        let ownershipSearchTimer = null;
         // 🏠 คำขอให้เจ้าของบ้านยืนยันผู้เช่า/ผู้อาศัย (status_approvals)
         let residentStatusFilter = 'open';     // open = pending + no_owner
         let residentOpenCount = null;
@@ -18567,8 +18569,39 @@ const CAR_PER_PAGE = 30;
         };
 
         // ชื่อที่ลงทะเบียนตรงโฉนด + สมาชิกกดถูกต้อง = "แนะนำอนุมัติ" (ระบบไม่ผ่านให้เองอีกแล้ว — แอดมินต้องกดเอง)
+        // ผลเทียบชื่อ "ปัจจุบัน" (สมาชิกจริง vs ทะเบียนจริง) — ถ้าไม่มีข้อมูลสดใช้ค่าที่บันทึกตอนยืนยัน
+        function ownerClaimMatchLive(r) {
+            return (r.member_name_matches_live !== undefined && r.member_name_matches_live !== null) ? r.member_name_matches_live : r.member_name_matches;
+        }
         function ownerClaimSuggested(r) {
-            return r.status === 'pending' && r.registry_found && r.name_correct === true && r.member_name_matches === true;
+            return r.status === 'pending' && r.registry_found && r.name_correct === true && ownerClaimMatchLive(r) === true;
+        }
+
+        // ═════════ 🔍 ค้นหา (ช่องเดียวใช้ได้ทุกแท็บ) ═════════
+        function ownerSearchTokens() { return (ownershipSearch || '').toLowerCase().split(/\s+/).filter(Boolean); }
+        function ownerGenericFilter(items) {        // ใช้กับแท็บที่เซิร์ฟเวอร์ไม่ได้กรองให้ (แจ้งลบ / เอกสาร)
+            const t = ownerSearchTokens(); if (!t.length) return items;
+            return items.filter(it => {
+                const hay = Object.values(it).filter(v => v != null && typeof v !== 'object').map(v => String(v).toLowerCase()).join(' | ');
+                return t.every(x => hay.includes(x));
+            });
+        }
+        function onOwnershipSearch(v) {
+            clearTimeout(ownershipSearchTimer);
+            ownershipSearchTimer = setTimeout(() => { ownershipSearch = String(v || '').trim().slice(0, 100); reloadOwnershipLists(); }, 350);
+        }
+        function clearOwnershipSearch() {
+            clearTimeout(ownershipSearchTimer);
+            ownershipSearch = ''; const i = document.getElementById('ow-search'); if (i) i.value = '';
+            reloadOwnershipLists();
+        }
+        function ownershipSearchInfo(n, filterActive) {
+            const el = document.getElementById('ow-search-info'); if (!el) return;
+            el.innerHTML = ownershipSearch
+                ? '🔍 ค้นหา "<b>' + escapeHtml(ownershipSearch) + '</b>" — พบ <b data-testid="ow-search-n">' + n + '</b> รายการ' +
+                  (filterActive ? ' <span class="text-slate-400">(เฉพาะหมวดที่เลือก — กด "ทั้งหมด" เพื่อค้นทุกสถานะ)</span>' : '') +
+                  ' · <button onclick="clearOwnershipSearch()" data-testid="ow-search-clear" class="underline text-indigo-600 font-bold">ล้างการค้นหา</button>'
+                : '';
         }
 
 
@@ -18603,15 +18636,17 @@ const CAR_PER_PAGE = 30;
             if (ownershipMode === 'residents') loadResidentApprovals();
             else if (ownershipMode === 'removals') { loadMemberRemovals(); refreshRemovalBadge(); }
             else if (ownershipMode === 'claims') loadOwnerClaims();
+            else loadOwnershipList();
         }
 
         // ═════════ แอดมินแก้ไข / ลบสมาชิก (userhome) ═════════
         function memberActionsHtml(uid) {
             if (!uid) return '';
             const u = escapeHtml(uid);
-            return '<div class="flex gap-2 mt-3 pt-3 border-t border-slate-100">' +
+            return '<div class="flex flex-wrap gap-2 mt-3 pt-3 border-t border-slate-100">' +
                 '<button data-uid="' + u + '" onclick="openMemberEditor(this.dataset.uid)" class="flex-1 py-1.5 bg-white border border-slate-200 text-slate-600 rounded-xl text-[11px] font-bold hover:bg-slate-50">✏️ แก้ไขข้อมูลสมาชิก</button>' +
                 '<button data-uid="' + u + '" onclick="openMemberRemove(this.dataset.uid)" class="flex-1 py-1.5 bg-white border border-rose-200 text-rose-600 rounded-xl text-[11px] font-bold hover:bg-rose-50">🗑️ ลบออกจากทะเบียน</button>' +
+                '<button data-uid="' + u + '" data-testid="mem-reconfirm-' + u + '" title="ปลด \'ยืนยันสถานะแล้ว\' ให้สมาชิกกดยืนยันสิทธิ์ใหม่ — ใช้เมื่อเปลี่ยน LINE หรือยืนยัน/อนุมัติผิด" onclick="openMemberReconfirm(this.dataset.uid)" class="w-full py-1.5 bg-white border border-amber-200 text-amber-700 rounded-xl text-[11px] font-bold hover:bg-amber-50">🔄 ให้ยืนยันสิทธิ์ใหม่</button>' +
                 '</div>';
         }
         const MEMBER_LIVING_STATUSES = ['เจ้าของบ้าน', 'เจ้าของร่วม', 'ผู้เช่า', 'ผู้อาศัย', 'ญาติ', 'อื่นๆ'];
@@ -18656,7 +18691,7 @@ const CAR_PER_PAGE = 30;
                 });
                 closeModal();
                 const n = Object.keys(d.changed || {}).length;
-                showToast(n ? '✅ บันทึกแล้ว (แก้ ' + n + ' ช่อง)' : 'ไม่มีข้อมูลที่เปลี่ยน', 'success');
+                showToast(n ? '✅ บันทึกแล้ว (แก้ ' + n + ' ช่อง)' + (d.claimsRefreshed ? ' · อัปเดตรายการตรวจชื่อ-โฉนดของสมาชิกให้ตรงแล้ว ' + d.claimsRefreshed + ' รายการ' : '') : 'ไม่มีข้อมูลที่เปลี่ยน', 'success');
                 reloadOwnershipLists();
             } catch (e) {
                 if (btn) btn.disabled = false;
@@ -18737,8 +18772,9 @@ const CAR_PER_PAGE = 30;
                 const res = await fetch(`${API_BASE_URL}/api/admin/audience/member_removal_list${removalStatusFilter ? '?status=' + encodeURIComponent(removalStatusFilter) : ''}`);
                 const d = await res.json();
                 if (!res.ok) throw new Error(d.error || 'โหลดล้มเหลว');
-                const items = d.items || [];
+                const items = ownerGenericFilter(d.items || []);
                 window._removals = items;
+                ownershipSearchInfo(items.length, !!removalStatusFilter);
                 removalPendingCount = d.counts?.pending || 0;
                 const bd = document.getElementById('rm-badge');
                 if (bd) { bd.textContent = removalPendingCount; bd.classList.toggle('hidden', !removalPendingCount); }
@@ -18850,12 +18886,17 @@ const CAR_PER_PAGE = 30;
                     '<button onclick="switchOwnershipMode(\'docs\')" class="px-4 py-2 rounded-xl text-sm font-bold ' + (!isClaims && !isResidents && !isRemovals ? 'bg-indigo-600 text-white' : 'bg-white text-slate-600 border border-slate-200') + '">📎 เอกสารยืนยัน</button>' +
                 '</div>' +
                 '<div class="glass rounded-3xl p-4 shadow-sm mb-4 flex flex-wrap gap-1.5 items-center">' +
+                '<input id="ow-search" data-testid="ow-search" type="search" maxlength="100" value="' + escapeHtml(ownershipSearch) + '" oninput="onOwnershipSearch(this.value)" ' +
+                    'placeholder="🔍 ค้นหา: ชื่อ · บ้านเลขที่ · ซอย · เบอร์ · เลขโฉนด · ชื่อ LINE" class="w-full md:w-80 md:mr-2 border border-slate-200 rounded-xl px-3 py-2 text-xs"' +
+                    ' title="พิมพ์ได้หลายคำคั่นด้วยเว้นวรรค (ต้องตรงทุกคำ) เช่น 99/88 สมชาย"> ' +
                 filters.map(([v,l]) =>
-                    '<button data-status="' + v + '" onclick="' + (isRemovals ? 'switchRemovalStatus' : isClaims ? 'switchOwnerClaimStatus' : isResidents ? 'switchResidentStatus' : 'switchOwnershipStatus') + '(this.dataset.status)" class="px-3 py-2 rounded-xl text-xs font-bold transition-all ' +
+                    '<button data-chip-label="' + escapeHtml(l) + '" data-status="' + v + '" onclick="' + (isRemovals ? 'switchRemovalStatus' : isClaims ? 'switchOwnerClaimStatus' : isResidents ? 'switchResidentStatus' : 'switchOwnershipStatus') + '(this.dataset.status)" class="px-3 py-2 rounded-xl text-xs font-bold transition-all ' +
                     (activeFilter === v ? 'bg-indigo-500 text-white' : 'bg-slate-100 text-slate-600') + '">' + l + '</button>'
                 ).join('') +
                 '<button onclick="' + (isRemovals ? 'loadMemberRemovals()' : isClaims ? 'loadOwnerClaims()' : isResidents ? 'loadResidentApprovals()' : 'loadOwnershipList()') + '" class="ml-auto px-3 py-2 rounded-xl text-xs font-bold bg-white border border-slate-200 text-slate-600">🔄 รีเฟรช</button>' +
                 '</div>' +
+                '<div id="ow-search-info" class="text-xs text-slate-500 mb-2 px-1"></div>' +
+                (isClaims ? ownerClaimHelpHtml() : '') +
                 '<div id="' + (isClaims ? 'owner-claims-bar' : 'ownership-bar-unused') + '"></div>' +
                 '<div id="' + (isRemovals ? 'removal-list' : isClaims ? 'owner-claims-list' : isResidents ? 'resident-approvals-list' : 'ownership-list') + '"></div></div>';
             lucide.createIcons();
@@ -18885,7 +18926,8 @@ const CAR_PER_PAGE = 30;
             if (!el) return;
             el.innerHTML = '<div class="glass rounded-3xl p-10 text-center text-slate-400">⏳ กำลังโหลด...</div>';
             try {
-                const qs = residentStatusFilter && residentStatusFilter !== 'open' ? '?status=' + encodeURIComponent(residentStatusFilter) : '';
+                const qp = []; if (residentStatusFilter && residentStatusFilter !== 'open') qp.push('status=' + encodeURIComponent(residentStatusFilter)); if (ownershipSearch) qp.push('q=' + encodeURIComponent(ownershipSearch));
+                const qs = qp.length ? '?' + qp.join('&') : '';
                 const res = await fetch(`${API_BASE_URL}/api/admin/audience/resident_approvals_list${qs}`);
                 const d = await res.json();
                 if (!res.ok) throw new Error(d.error || 'โหลดล้มเหลว');
@@ -18895,6 +18937,7 @@ const CAR_PER_PAGE = 30;
                 const bd = document.getElementById('ra-badge');
                 if (bd) { bd.textContent = residentOpenCount; bd.classList.toggle('hidden', !residentOpenCount); }
                 window._residentApprovals = items;
+                ownershipSearchInfo(items.length, !!residentStatusFilter);
                 if (!items.length) { el.innerHTML = '<div class="glass rounded-3xl p-10 text-center text-slate-400">ไม่มีรายการในหมวดนี้</div>'; return; }
                 el.innerHTML = '<div class="grid grid-cols-1 md:grid-cols-2 gap-4">' + items.map((a, idx) => {
                     const st = RESIDENT_STATUS[a.status] || { icon:'❓', label:a.status, cls:'bg-slate-100 text-slate-600' };
@@ -18989,6 +19032,7 @@ const CAR_PER_PAGE = 30;
 
         function switchOwnershipMode(mode) {
             ownershipMode = mode;
+            ownershipSearch = '';
             renderOwnershipManagementView();
         }
 
@@ -19002,12 +19046,22 @@ const CAR_PER_PAGE = 30;
             if (!el) return;
             el.innerHTML = '<div class="glass rounded-3xl p-10 text-center text-slate-400">⏳ กำลังโหลด...</div>';
             try {
-                const res = await fetch(`${API_BASE_URL}/api/admin/audience/owner_name_claims_list${ownerClaimStatusFilter ? '?status=' + encodeURIComponent(ownerClaimStatusFilter) : ''}`);
+                const qp = []; if (ownerClaimStatusFilter) qp.push('status=' + encodeURIComponent(ownerClaimStatusFilter)); if (ownershipSearch) qp.push('q=' + encodeURIComponent(ownershipSearch));
+                const res = await fetch(`${API_BASE_URL}/api/admin/audience/owner_name_claims_list${qp.length ? '?' + qp.join('&') : ''}`);
                 const d = await res.json();
                 if (!res.ok) throw new Error(d.error || 'โหลดล้มเหลว');
                 window._ownerClaims = d.items || [];
                 ownerClaimSelected = new Set();
                 ownerClaimPendingCount = d.pendingCount || 0;
+                if (d.counts) {                                   // ตัวเลขบนปุ่มกรอง (นับทั้งหมด ไม่ขึ้นกับคำค้น)
+                    const c = d.counts, sum = (c.pending || 0) + (c.approved || 0) + (c.rejected || 0) + (c.matched || 0);
+                    document.querySelectorAll('[data-chip-label]').forEach(b => {
+                        if (!b.dataset || b.dataset.chipLabel === undefined) return;
+                        const v = b.dataset.status, n = v ? (c[v] || 0) : sum;
+                        b.textContent = b.dataset.chipLabel + ' (' + n + ')';
+                    });
+                }
+                ownershipSearchInfo((d.items || []).length, !!ownerClaimStatusFilter);
                 const suggestedN = (d.items || []).filter(ownerClaimSuggested).length;
                 const bar = document.getElementById('owner-claims-bar');
                 if (bar) bar.innerHTML = suggestedN
@@ -19020,13 +19074,22 @@ const CAR_PER_PAGE = 30;
                 if (bd) { bd.textContent = ownerClaimPendingCount; bd.classList.toggle('hidden', !ownerClaimPendingCount); }
 
                 if (!d.items?.length) {
-                    el.innerHTML = '<div class="glass rounded-3xl p-10 text-center text-slate-400">ไม่มีรายการในหมวดนี้</div>';
+                    el.innerHTML = '<div class="glass rounded-3xl p-10 text-center text-slate-400" data-testid="oc-empty">' + (ownershipSearch ? 'ไม่พบรายการที่ตรงกับคำค้นหา' : 'ไม่มีรายการในหมวดนี้') + '</div>';
                     return;
                 }
                 el.innerHTML = '<div class="grid grid-cols-1 md:grid-cols-2 gap-4">' + d.items.map((r, idx) => {
                     const st = OWNER_CLAIM_STATUS[r.status] || { icon:'❓', label:r.status, cls:'bg-slate-100 text-slate-600' };
                     const dt = new Date(r.created_at).toLocaleString('th-TH', { day:'2-digit', month:'short', year:'2-digit', hour:'2-digit', minute:'2-digit' });
-                    const who = r.member_fullname || r.line_name || '(ไม่ระบุชื่อ)';
+                    const mem = r.member_now || null;                                   // ข้อมูลสมาชิก "ตอนนี้" (ไม่ใช่ snapshot ตอนยืนยัน)
+                    const liveName = mem ? (mem.fullname || '') : (r.member_fullname || '');
+                    const matchLive = ownerClaimMatchLive(r);
+                    const who = liveName || r.line_name || '(ไม่ระบุชื่อ)';
+                    const memChips = (r.uid && r.member_exists === false
+                            ? '<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-200 text-slate-600" data-testid="oc-chip-gone" title="สมาชิกคนนี้ถูกลบ/ย้ายออกจากทะเบียนแล้ว (เช่น เปลี่ยน LINE ใหม่) — ลบรายการนี้ทิ้งได้">⚠️ สมาชิกไม่อยู่ในทะเบียนแล้ว</span> ' : '') +
+                        (mem && mem.status_confirmed === false
+                            ? '<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-700" data-testid="oc-chip-unlocked" title="สมาชิกยังไม่ได้ยืนยันสถานะ (หรือถูกปลดล็อกให้ยืนยันใหม่)">🔓 ยังไม่ยืนยันสถานะ</span> ' : '') +
+                        (mem && mem.house_no && r.house_no && String(mem.house_no).trim() !== String(r.house_no).trim()
+                            ? '<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-100 text-sky-700" title="บ้านเลขที่ของสมาชิกตอนนี้ต่างจากตอนยืนยัน">🏠 ตอนนี้ใช้บ้าน ' + escapeHtml(mem.house_no) + '</span> ' : '');
                     const nameNow = r.registry_now && r.registry_now.full_name !== r.registry_full_name
                         ? '<div class="text-[11px] text-amber-600 mt-1">⚠️ ชื่อในทะเบียนตอนนี้เปลี่ยนไปแล้ว: <b>' + escapeHtml(r.registry_now.full_name || '—') + '</b></div>' : '';
                     return '<div class="glass rounded-3xl p-5">' +
@@ -19040,6 +19103,7 @@ const CAR_PER_PAGE = 30;
                         '</div>' +
                         '<span class="text-[10px] font-bold px-2 py-0.5 rounded-full flex-shrink-0 ' + st.cls + '">' + st.icon + ' ' + st.label + '</span>' +
                         '</div>' +
+                        (memChips ? '<div class="flex flex-wrap gap-1 mb-2">' + memChips + '</div>' : '') +
                         (ownerClaimSuggested(r)
                             ? '<label class="flex items-center gap-2 text-[11px] font-bold text-emerald-700 bg-emerald-50 rounded-xl p-2 mb-2"><input type="checkbox" class="oc-sel" data-id="' + escapeHtml(r.id) + '" onchange="toggleOwnerClaimSel(this)"> ✅ แนะนำอนุมัติ — ชื่อที่ลงทะเบียนตรงโฉนด และสมาชิกกดว่าถูกต้อง</label>' : '') +
                         '<div class="text-xs font-bold text-slate-600 mb-2">สถานะที่ยืนยัน: ' + escapeHtml(r.claimed_status) + '</div>' +
@@ -19048,16 +19112,26 @@ const CAR_PER_PAGE = 30;
                             : '<div class="text-xs text-amber-700 bg-amber-50 rounded-xl p-2.5 mb-2">⚠️ ไม่พบข้อมูลโฉนดของบ้านนี้ในทะเบียนตอนที่ยืนยัน</div>') +
                         (r.name_correct === false
                             ? '<div class="text-xs text-rose-700 bg-rose-50 rounded-xl p-2.5 mb-2">✏️ สมาชิกแจ้งว่าไม่ถูกต้อง · ชื่อที่ถูกต้อง: <b>' + escapeHtml(r.correct_name || '—') + '</b>' + (r.member_note ? '<br>💬 ' + escapeHtml(r.member_note) : '') + '</div>'
-                            : (r.name_correct === true && r.member_name_matches === false
-                                ? '<div class="text-xs text-amber-700 bg-amber-50 rounded-xl p-2.5 mb-2">ℹ️ สมาชิกกดว่าถูกต้อง แต่ชื่อที่ลงทะเบียน (' + escapeHtml(r.member_fullname || '—') + ') ไม่ตรงกับชื่อในโฉนด</div>'
-                                : (r.correct_name ? '<div class="text-xs text-slate-600 bg-slate-50 rounded-xl p-2.5 mb-2">✏️ ชื่อที่สมาชิกแจ้ง: <b>' + escapeHtml(r.correct_name) + '</b></div>' : ''))) +
+                            : (r.name_correct === true && matchLive === false
+                                ? '<div class="text-xs text-amber-700 bg-amber-50 rounded-xl p-2.5 mb-2" data-testid="oc-mismatch-' + escapeHtml(r.id) + '">ℹ️ สมาชิกกดว่าถูกต้อง แต่ชื่อที่ลงทะเบียน (' + escapeHtml(liveName || '—') + ') ไม่ตรงกับชื่อในโฉนด' +
+                                  (mem ? '<br><button data-idx="' + idx + '" onclick="openOwnerNameFix(this.dataset.idx)" data-testid="oc-namefix-' + escapeHtml(r.id) + '" class="mt-1.5 px-3 py-1 bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-[11px] font-bold">✏️ แก้ชื่อสมาชิกให้ตรงโฉนด</button>' : '') + '</div>'
+                                : (r.name_correct === true && matchLive === true && r.member_name_matches === false
+                                    ? '<div class="text-xs text-emerald-700 bg-emerald-50 rounded-xl p-2.5 mb-2" data-testid="oc-fixed-' + escapeHtml(r.id) + '">✅ ชื่อที่ลงทะเบียนตอนนี้ (' + escapeHtml(liveName || '—') + ') ตรงกับชื่อในโฉนดแล้ว (แอดมินแก้ไขแล้ว)</div>'
+                                : (r.correct_name ? '<div class="text-xs text-slate-600 bg-slate-50 rounded-xl p-2.5 mb-2">✏️ ชื่อที่สมาชิกแจ้ง: <b>' + escapeHtml(r.correct_name) + '</b></div>' : '')))) +
                         (r.admin_remark ? '<div class="text-xs text-indigo-600 bg-indigo-50 rounded-xl p-2.5 mb-2"><b>หมายเหตุแอดมิน:</b> ' + escapeHtml(r.admin_remark) + (r.registry_updated ? ' · แก้ทะเบียนแล้ว' : '') + '</div>' : '') +
                         '<div class="text-[11px] text-slate-400 mb-3">แจ้งเมื่อ ' + dt + '</div>' +
                         (r.status === 'pending' ?
                             '<div class="flex gap-2">' +
                             '<button data-idx="' + idx + '" onclick="openOwnerClaimReview(this.dataset.idx,\'approved\')" class="flex-1 py-2 bg-emerald-500 hover:bg-emerald-600 text-white rounded-xl text-xs font-bold">✅ อนุมัติ</button>' +
                             '<button data-idx="' + idx + '" onclick="openOwnerClaimReview(this.dataset.idx,\'rejected\')" class="flex-1 py-2 bg-rose-500 hover:bg-rose-600 text-white rounded-xl text-xs font-bold">❌ ไม่อนุมัติ</button>' +
-                            '</div>' : '') +
+                            '</div>' : '<div class="flex gap-2 flex-wrap" data-testid="oc-decided-' + escapeHtml(r.id) + '">' +
+                            '<button data-idx="' + idx + '" data-testid="oc-to-pending-' + escapeHtml(r.id) + '" title="ย้ายกลับไปอยู่ในคิว ⏳ รอตรวจสอบ เพื่อพิจารณาใหม่ (ไม่เปลี่ยนสถานะยืนยันของสมาชิก)" onclick="openOwnerClaimOverride(this.dataset.idx,\'pending\')" class="flex-1 py-2 bg-white border border-amber-300 text-amber-700 hover:bg-amber-50 rounded-xl text-xs font-bold">↩️ ย้อนเป็นรอตรวจสอบ</button>' +
+                            (r.status === 'rejected'
+                                ? '<button data-idx="' + idx + '" data-testid="oc-to-approved-' + escapeHtml(r.id) + '" title="แก้คำตัดสินที่ผิด — อนุมัติและคืนสถานะ \'ยืนยันแล้ว\' ให้สมาชิก" onclick="openOwnerClaimOverride(this.dataset.idx,\'approved\')" class="flex-1 py-2 bg-emerald-500 hover:bg-emerald-600 text-white rounded-xl text-xs font-bold">✅ เปลี่ยนเป็นอนุมัติ</button>'
+                                : '<button data-idx="' + idx + '" data-testid="oc-to-rejected-' + escapeHtml(r.id) + '" title="แก้คำตัดสินที่ผิด — เปลี่ยนเป็นไม่อนุมัติ และปลดล็อกให้สมาชิกยืนยันใหม่ได้" onclick="openOwnerClaimOverride(this.dataset.idx,\'rejected\')" class="flex-1 py-2 bg-rose-500 hover:bg-rose-600 text-white rounded-xl text-xs font-bold">❌ เปลี่ยนเป็นไม่อนุมัติ</button>') +
+                            '</div>') +
+                        (mem && !(r.name_correct === true && matchLive === false)
+                            ? '<button data-idx="' + idx + '" onclick="openOwnerNameFix(this.dataset.idx)" data-testid="oc-namefix2-' + escapeHtml(r.id) + '" title="แก้ชื่อ-นามสกุลที่สมาชิกลงทะเบียนไว้ให้ถูกต้อง (เช่น พิมพ์ผิด) — รายการตรวจชื่อของสมาชิกคนนี้จะอัปเดตตามอัตโนมัติ" class="w-full mt-2 py-1.5 bg-white border border-amber-200 text-amber-700 hover:bg-amber-50 rounded-xl text-[11px] font-bold">✏️ แก้ชื่อสมาชิก (ตรวจ/แก้ให้ตรงโฉนด)</button>' : '') +
                         '<button data-idx="' + idx + '" onclick="openOwnerClaimEdit(this.dataset.idx)" class="w-full mt-3 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-100 rounded-xl text-xs font-bold">🛠️ แก้ไขข้อมูลเจ้าของ (ทะเบียน · ชื่อที่ถูกต้อง · เจ้าของใหม่)</button>' +
                         memberActionsHtml(r.uid) +
                         '<button data-idx="' + idx + '" onclick="deleteOwnerClaim(this.dataset.idx)" data-testid="oc-delete-' + escapeHtml(r.id) + '" class="w-full mt-2 py-1.5 bg-white border border-slate-200 text-slate-500 hover:text-rose-600 hover:border-rose-200 rounded-xl text-[11px] font-bold">🧹 ลบรายการนี้ออกจากหน้านี้ (ไม่ลบตัวสมาชิก)</button>' +
@@ -19081,6 +19155,166 @@ const CAR_PER_PAGE = 30;
                     loadOwnerClaims();
                 } catch (e) { showToast('❌ ' + e.message, 'error'); }
             });
+        }
+
+
+        // ═════════ ❓ คำอธิบายปุ่มทั้งหมด (แท็บตรวจชื่อ-โฉนด) ═════════
+        function ownerClaimHelpHtml() {
+            const li = (t, d) => '<li><b>' + t + '</b> — ' + d + '</li>';
+            return '<details class="glass rounded-3xl p-4 mb-4 text-xs text-slate-600" data-testid="oc-help">' +
+                '<summary class="font-bold cursor-pointer text-indigo-700">❓ คำอธิบายปุ่มทั้งหมดในหน้านี้ (แตะเพื่อดู)</summary>' +
+                '<ul class="mt-3 space-y-1.5 list-disc pl-5">' +
+                li('✅ อนุมัติ / ❌ ไม่อนุมัติ', 'ตัดสินรายการที่ <i>รอตรวจสอบ</i>. อนุมัติ = ยอมรับว่าสมาชิกเป็นเจ้าของ/เจ้าของร่วมตามที่แจ้ง · ไม่อนุมัติ = ปลดล็อกสถานะของสมาชิก ให้ยืนยันใหม่ (ส่งแจ้งกลับทาง LINE ได้)') +
+                li('↩️ ย้อนเป็นรอตรวจสอบ', 'รายการที่ตัดสินไปแล้วแต่ต้องการพิจารณาใหม่ — ย้ายกลับเข้าคิว ⏳ โดยไม่เปลี่ยนสถานะยืนยันของสมาชิก') +
+                li('✅ เปลี่ยนเป็นอนุมัติ / ❌ เปลี่ยนเป็นไม่อนุมัติ', 'แก้คำตัดสินที่ผิด. เปลี่ยนเป็นอนุมัติ = คืนสถานะ "ยืนยันแล้ว" ให้สมาชิก (ตรวจโควต้าเจ้าของบ้าน/เจ้าของร่วมให้) · เปลี่ยนเป็นไม่อนุมัติ = ปลดล็อกให้ยืนยันใหม่ (เลือกไม่ปลดได้)') +
+                li('🔄 ให้ยืนยันสิทธิ์ใหม่', 'ใช้เมื่อสมาชิก <u>เปลี่ยน LINE</u> หรือ <u>ยืนยัน/อนุมัติผิด</u>: ปลด "ยืนยันสถานะแล้ว" · รายการ รอตรวจ/อนุมัติ ของสมาชิกคนนั้นกลายเป็น "ไม่อนุมัติ" (เก็บประวัติ) · คำขอผู้เช่าที่ค้างอยู่ถูกยกเลิก · สมาชิกต้องกดยืนยันที่หน้า CRM ใหม่ · ไม่ลบสมาชิกและไม่แตะทะเบียนโฉนด') +
+                li('✏️ แก้ชื่อสมาชิกให้ตรงโฉนด', 'แก้ชื่อ-นามสกุลที่สมาชิกลงทะเบียนไว้ (เช่น พิมพ์ผิด) เลือกชื่อจากทะเบียนได้ในคลิกเดียว — บันทึกแล้วรายการตรวจชื่อของสมาชิกคนนี้ <u>อัปเดตตามอัตโนมัติ</u> และการ์ดแสดงผลถูกต้องทันที') +
+                li('🛠️ แก้ไขข้อมูลเจ้าของ', 'แก้ทะเบียนโฉนด (ชื่อเจ้าของ/เลขโฉนด) · ชื่อที่ถูกต้อง · เปลี่ยนเจ้าของใหม่ (เก็บประวัติเจ้าของเก่า) — ใช้เมื่อ <u>ทะเบียน</u> เป็นฝ่ายผิด') +
+                li('✏️ แก้ไขข้อมูลสมาชิก', 'แก้ชื่อ · บ้านเลขที่ · ซอย · เบอร์ · สถานะ (เจ้าของบ้าน/ผู้เช่า ฯลฯ) ของสมาชิกโดยตรง') +
+                li('🗑️ ลบออกจากทะเบียน', 'ลบสมาชิกออกจากทะเบียน (เก็บสำเนาไว้ใน userhome_removed) — ใช้กับบัญชี LINE เก่าที่ไม่ใช้แล้ว') +
+                li('🧹 ลบรายการนี้', 'ลบเฉพาะการ์ดนี้ออกจากหน้านี้ (ไม่ลบสมาชิก/ทะเบียน) — ใช้กับการ์ดที่เหลือค้างหลังลบสมาชิกไปแล้ว') +
+                '</ul>' +
+                '<div class="mt-3 bg-indigo-50 border border-indigo-100 rounded-xl p-2.5 text-[11px] text-indigo-800"><b>💡 สมาชิกเปลี่ยน LINE ใหม่?</b> ให้สมาชิกลงทะเบียนด้วย LINE ใหม่ → ที่บัญชีเก่ากด <b>🗑️ ลบออกจากทะเบียน</b> (หรือ <b>🔄 ให้ยืนยันสิทธิ์ใหม่</b> ถ้ายังใช้บัญชีเดิมอยู่) → ค้นหาชื่อ/บ้านเลขที่ แล้วอนุมัติรายการของบัญชีใหม่</div>' +
+                '<div class="mt-2 text-[11px] text-slate-400">ค้นหา: พิมพ์ได้หลายคำคั่นด้วยเว้นวรรค (ต้องตรงทุกคำ) — ค้นได้จากชื่อ · บ้านเลขที่ · ซอย · เบอร์โทร (4 หลักขึ้นไป) · เลขโฉนด · ชื่อ LINE · หมายเหตุ</div>' +
+                '</details>';
+        }
+
+        // ═════════ 🔄 ให้ยืนยันสิทธิ์ใหม่ (รายสมาชิก) ═════════
+        async function openMemberReconfirm(uid) {
+            const m = await loadMemberRow(uid);
+            if (!m) return;
+            openFormModal('🔄 ให้ยืนยันสิทธิ์ใหม่',
+                '<div class="space-y-3 text-left">' +
+                '<div class="text-sm bg-slate-50 rounded-xl p-3"><b>' + escapeHtml(m.fullname || m.line_name || uid) + '</b><br>' +
+                '<span class="text-xs text-slate-500">🏠 ' + escapeHtml(m.house_no || '—') + (m.soi ? ' ซอย ' + escapeHtml(m.soi) : '') + ' · ' + escapeHtml(m.living_status || '—') + ' · ' +
+                (m.status_confirmed ? '✅ ยืนยันสถานะแล้ว' : '🔓 ยังไม่ได้ยืนยันสถานะ') + '</span></div>' +
+                '<div class="text-[11px] text-slate-700 bg-amber-50 border border-amber-100 rounded-xl p-2.5 space-y-1" data-testid="rc-explain"><b>สิ่งที่จะเกิดขึ้น</b>' +
+                '<ul class="list-disc pl-4 space-y-0.5">' +
+                '<li>ปลด "ยืนยันสถานะแล้ว" — ครั้งต่อไปที่สมาชิกเปิด CRM จะถูกพาไปยืนยันสถานะ/สิทธิ์ใหม่</li>' +
+                '<li>รายการตรวจชื่อ-โฉนดของสมาชิกคนนี้ที่ <b>รอตรวจ/อนุมัติแล้ว</b> → เปลี่ยนเป็น "ไม่อนุมัติ" (เก็บประวัติไว้)</li>' +
+                '<li>คำขอให้เจ้าของบ้านยืนยันที่ค้างอยู่ → ยกเลิก</li>' +
+                '<li>ไม่ลบสมาชิก และไม่แตะทะเบียนโฉนด</li></ul>' +
+                '<div class="text-slate-500">ใช้เมื่อ: สมาชิกเปลี่ยน LINE · ยืนยันหรืออนุมัติผิดบ้าน/ผิดสถานะ</div></div>' +
+                '<div><label class="block text-xs font-bold text-slate-600 mb-1">เหตุผล (แสดงให้สมาชิกเห็นในข้อความแจ้ง)</label>' +
+                '<input id="rc-reason" maxlength="300" placeholder="เช่น เปลี่ยนบัญชี LINE · อนุมัติผิดบ้าน" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm"></div>' +
+                notifyToggleHtml('rc-notify', 'สมาชิก (Flex พร้อมปุ่มเปิดหน้ายืนยัน)') +
+                '<div class="flex gap-2 pt-2">' +
+                '<button id="rc-submit" data-uid="' + escapeHtml(uid) + '" onclick="confirmMemberReconfirm(this.dataset.uid)" class="flex-1 py-2.5 bg-amber-500 hover:bg-amber-600 text-white rounded-2xl font-bold text-sm">🔄 ให้ยืนยันสิทธิ์ใหม่</button>' +
+                '<button onclick="closeModal()" class="px-5 py-2.5 bg-slate-100 rounded-2xl text-sm font-bold">ยกเลิก</button></div></div>');
+        }
+        async function confirmMemberReconfirm(uid) {
+            const btn = document.getElementById('rc-submit');
+            if (btn) { if (btn.disabled) return; btn.disabled = true; }
+            try {
+                const d = await admPost('member_reconfirm', {
+                    uid, reason: (document.getElementById('rc-reason')?.value || '').trim() || null, notify: notifyChecked('rc-notify'),
+                });
+                closeModal();
+                showToast('🔄 ให้ยืนยันสิทธิ์ใหม่แล้ว' + (d.claimsReset ? ' · รีเซ็ตรายการตรวจชื่อ ' + d.claimsReset : '') + (d.approvalsCancelled ? ' · ยกเลิกคำขอผู้เช่า ' + d.approvalsCancelled : '') +
+                    (d.notified ? ' · ส่งแจ้งสมาชิกแล้ว' : ' · 🔕 ไม่ได้ส่งแจ้งสมาชิก'), 'success');
+                reloadOwnershipLists();
+            } catch (e) {
+                if (btn) btn.disabled = false;
+                showToast('❌ ' + e.message, 'error');
+            }
+        }
+
+        // ═════════ ↩️ ย้อน / เปลี่ยนคำตัดสิน (รายการที่ตัดสินไปแล้ว) ═════════
+        function openOwnerClaimOverride(idx, to) {
+            const r = (window._ownerClaims || [])[parseInt(idx)];
+            if (!r) return;
+            const who = r.member_now?.fullname || r.member_fullname || r.line_name || '';
+            const T = {
+                pending:  { title: '↩️ ย้อนเป็นรอตรวจสอบ', btn: '↩️ ย้อนเป็นรอตรวจสอบ', cls: 'bg-amber-500 hover:bg-amber-600',
+                            what: ['ย้ายรายการนี้กลับไปอยู่ในคิว ⏳ รอตรวจสอบ เพื่อพิจารณาใหม่', 'ไม่เปลี่ยนสถานะยืนยันของสมาชิก และไม่ส่งข้อความหาสมาชิก'] },
+                approved: { title: '✅ เปลี่ยนเป็นอนุมัติ', btn: '✅ เปลี่ยนเป็นอนุมัติ', cls: 'bg-emerald-500 hover:bg-emerald-600',
+                            what: ['เปลี่ยนคำตัดสินเป็น "อนุมัติ"', 'ถ้าสมาชิกถูกปลดล็อก → คืนสถานะ "ยืนยันแล้ว" ให้ (ระบบตรวจโควต้าเจ้าของบ้าน/เจ้าของร่วมของบ้านนี้ให้)', 'คำขอผู้เช่าที่รอเจ้าของบ้านจะถูกส่งต่ออัตโนมัติ'] },
+                rejected: { title: '❌ เปลี่ยนเป็นไม่อนุมัติ', btn: '❌ เปลี่ยนเป็นไม่อนุมัติ', cls: 'bg-rose-500 hover:bg-rose-600',
+                            what: ['เปลี่ยนคำตัดสินเป็น "ไม่อนุมัติ"', 'ปลดล็อกสถานะของสมาชิก ให้ต้องยืนยันสิทธิ์ใหม่ (ติ๊กออกได้ถ้าไม่ต้องการปลด)'] },
+            }[to];
+            if (!T) return;
+            window._ocOv = { id: r.id, to };
+            openFormModal(T.title,
+                '<div class="space-y-3 text-left">' +
+                '<div class="text-sm bg-slate-50 rounded-xl p-3"><b>' + escapeHtml(who || '—') + '</b><br><span class="text-xs text-slate-500">🏠 ' + escapeHtml(r.house_no || '—') + (r.soi ? ' ซอย ' + escapeHtml(r.soi) : '') +
+                ' · ตอนนี้: ' + escapeHtml((OWNER_CLAIM_STATUS[r.status] || {}).label || r.status) + '</span></div>' +
+                '<div class="text-[11px] text-slate-700 bg-amber-50 border border-amber-100 rounded-xl p-2.5" data-testid="ov-explain"><b>สิ่งที่จะเกิดขึ้น</b><ul class="list-disc pl-4 space-y-0.5">' + T.what.map(t => '<li>' + t + '</li>').join('') + '</ul></div>' +
+                '<div><label class="block text-xs font-bold text-slate-600 mb-1">หมายเหตุ / เหตุผล' + (to === 'rejected' ? ' (แสดงให้สมาชิกเห็น)' : '') + '</label>' +
+                '<input id="ov-remark" maxlength="300" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm"></div>' +
+                (to === 'rejected' ? '<label class="flex items-start gap-2 text-xs text-slate-600"><input type="checkbox" id="ov-unlock" checked class="mt-0.5"> ปลดล็อกสถานะของสมาชิก (ให้ยืนยันสิทธิ์ใหม่)</label>' : '') +
+                (to !== 'pending' ? notifyToggleHtml('ov-notify', 'สมาชิก') : '') +
+                '<div class="flex gap-2 pt-2">' +
+                '<button id="ov-submit" onclick="confirmOwnerClaimOverride()" class="flex-1 py-2.5 ' + T.cls + ' text-white rounded-2xl font-bold text-sm">' + T.btn + '</button>' +
+                '<button onclick="closeModal()" class="px-5 py-2.5 bg-slate-100 rounded-2xl text-sm font-bold">ยกเลิก</button></div></div>');
+        }
+        async function confirmOwnerClaimOverride() {
+            const st = window._ocOv; if (!st) return;
+            const btn = document.getElementById('ov-submit');
+            if (btn) { if (btn.disabled) return; btn.disabled = true; }
+            try {
+                const body = { id: st.id, to: st.to, remark: (document.getElementById('ov-remark')?.value || '').trim() || null };
+                if (st.to !== 'pending') body.notify = notifyChecked('ov-notify');
+                if (st.to === 'rejected') body.unlockMember = !!document.getElementById('ov-unlock')?.checked;
+                const d = await admPost('owner_name_claim_override', body);
+                closeModal();
+                const lbl = { pending: 'ย้อนเป็นรอตรวจสอบแล้ว', approved: 'เปลี่ยนเป็นอนุมัติแล้ว', rejected: 'เปลี่ยนเป็นไม่อนุมัติแล้ว' }[st.to];
+                showToast('✅ ' + lbl + (d.restoredConfirm ? ' · คืนสถานะยืนยันให้สมาชิก' : '') + (d.unlocked ? ' · ปลดล็อกให้ยืนยันใหม่' : '') +
+                    (d.resentApprovals ? ' · ส่งคำขอผู้เช่าต่อ ' + d.resentApprovals : '') + (st.to !== 'pending' ? (d.notified ? ' · ส่งแจ้งสมาชิกแล้ว' : ' · 🔕 ไม่ได้ส่งแจ้งสมาชิก') : ''), 'success');
+                loadOwnerClaims();
+            } catch (e) {
+                if (btn) btn.disabled = false;
+                showToast('❌ ' + e.message, 'error');
+            }
+        }
+
+        // ═════════ ✏️ แก้ชื่อสมาชิกให้ตรงโฉนด (ทางลัด) ═════════
+        function ownerNameCandidates(r) {
+            const regName = r.registry_now ? (r.registry_now.full_name || '') : (r.registry_found ? (r.registry_full_name || '') : '');
+            const out = [];
+            String(regName).split(/\s*[\/,;&]\s*|\s+และ\s+/).map(x => x.trim()).filter(Boolean).forEach(x => { if (!out.includes(x)) out.push(x); });
+            if (r.correct_name && !out.includes(String(r.correct_name).trim())) out.push(String(r.correct_name).trim());
+            return { regName: String(regName), list: out };
+        }
+        function openOwnerNameFix(idx) {
+            const r = (window._ownerClaims || [])[parseInt(idx)];
+            if (!r) return;
+            const mem = r.member_now || null;
+            if (!mem) { showToast('ไม่พบสมาชิกคนนี้ในทะเบียนแล้ว — แก้ชื่อไม่ได้', 'error'); return; }
+            const c = ownerNameCandidates(r);
+            window._ocFix = { idx: parseInt(idx), cur: String(mem.fullname || '') };
+            openFormModal('✏️ แก้ชื่อสมาชิกให้ตรงโฉนด — บ้าน ' + (r.house_no || ''),
+                '<div class="space-y-3 text-left">' +
+                '<div class="text-xs bg-slate-50 rounded-xl p-3 space-y-1">' +
+                '<div>📜 ตามทะเบียนโฉนด: <b>' + escapeHtml(c.regName || '— (ไม่พบในทะเบียน)') + '</b></div>' +
+                '<div>👤 ชื่อที่สมาชิกลงทะเบียนตอนนี้: <b data-testid="onf-cur">' + escapeHtml(mem.fullname || '—') + '</b></div></div>' +
+                (c.list.length ? '<div><div class="text-[11px] font-bold text-slate-500 mb-1">แตะเพื่อใช้ชื่อตามทะเบียน</div><div class="flex flex-wrap gap-1.5">' +
+                    c.list.map((n, i) => '<button type="button" data-name="' + escapeHtml(n) + '" data-testid="onf-cand-' + i + '" onclick="document.getElementById(\'onf-name\').value=this.dataset.name" class="px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold hover:bg-amber-100">' + escapeHtml(n) + '</button>').join('') + '</div></div>' : '') +
+                '<div><label class="block text-xs font-bold text-slate-600 mb-1">ชื่อ-นามสกุลที่ถูกต้อง (บันทึกลงข้อมูลสมาชิก)</label>' +
+                '<input id="onf-name" maxlength="200" value="' + escapeHtml(mem.fullname || '') + '" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm"></div>' +
+                '<div class="text-[11px] text-slate-500 bg-slate-50 rounded-xl p-2.5">หลังบันทึก ระบบจะ <b>เทียบกับชื่อในโฉนดใหม่</b> และอัปเดตรายการตรวจชื่อ-โฉนดทุกรายการของสมาชิกคนนี้ให้ตรงกัน การ์ดจะแสดงผลถูกต้องทันที<br>' +
+                '<button type="button" data-idx="' + idx + '" onclick="closeModal();openOwnerClaimEdit(this.dataset.idx)" class="mt-1 underline text-indigo-600 font-bold">ชื่อใน <u>โฉนด</u> ต่างหากที่ผิด? → ไปแก้ในทะเบียน</button></div>' +
+                '<div class="flex gap-2 pt-2">' +
+                '<button id="onf-submit" onclick="saveOwnerNameFix()" class="flex-1 py-2.5 bg-amber-500 hover:bg-amber-600 text-white rounded-2xl font-bold text-sm">บันทึกชื่อ</button>' +
+                '<button onclick="closeModal()" class="px-5 py-2.5 bg-slate-100 rounded-2xl text-sm font-bold">ยกเลิก</button></div></div>');
+        }
+        async function saveOwnerNameFix() {
+            const st = window._ocFix; if (!st) return;
+            const r = (window._ownerClaims || [])[st.idx]; if (!r) return;
+            const nm = (document.getElementById('onf-name')?.value || '').trim();
+            if (!nm) return showToast('ชื่อต้องไม่ว่าง', 'error');
+            if (nm === st.cur.trim()) return showToast('ชื่อเหมือนเดิม ไม่มีอะไรเปลี่ยน', 'info');
+            const btn = document.getElementById('onf-submit');
+            if (btn) { if (btn.disabled) return; btn.disabled = true; }
+            try {
+                const d = await admPost('owner_claim_admin_edit', { id: r.id, member: { fullname: nm } });
+                closeModal();
+                const ok = d.claim && d.claim.member_name_matches === true;
+                showToast(ok ? '✅ แก้ชื่อแล้ว — ชื่อตรงกับโฉนดเรียบร้อย' : '⚠️ แก้ชื่อแล้ว แต่ยังไม่ตรงกับชื่อในโฉนด — ตรวจชื่อ/ทะเบียนอีกครั้ง', ok ? 'success' : 'info');
+                loadOwnerClaims();
+            } catch (e) {
+                if (btn) btn.disabled = false;
+                showToast('❌ ' + e.message, 'error');
+            }
         }
 
         function toggleOwnerClaimSel(cb) {
@@ -19282,7 +19516,9 @@ const CAR_PER_PAGE = 30;
                 const res = await fetch(`${API_BASE_URL}/api/admin/audience/ownership_verify_list_all${ownershipStatusFilter ? '?status=' + ownershipStatusFilter : ''}`);
                 const d = await res.json();
                 if (!res.ok) throw new Error(d.error || 'โหลดล้มเหลว');
-                window._ownershipItems = d.items || [];
+                d.items = ownerGenericFilter(d.items || []);
+                window._ownershipItems = d.items;
+                ownershipSearchInfo(d.items.length, !!ownershipStatusFilter);
 
                 if (!d.items?.length) {
                     el.innerHTML = '<div class="glass rounded-3xl p-10 text-center text-slate-400">ไม่มีคำขอในหมวดนี้</div>';
