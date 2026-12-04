@@ -9,6 +9,27 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>Serene · Member</title>
     <link rel="icon" href="https://cdn-icons-png.flaticon.com/128/15267/15267807.png">
+    <!-- 📲 PWA: ติดตั้งเป็นแอปบนมือถือได้ (manifest.webmanifest · sw.js · pwa-icon-*.png อยู่โฟลเดอร์เดียวกับไฟล์นี้) — ดู PWA_WEBPUSH.md -->
+    <link rel="manifest" href="manifest.webmanifest">
+    <meta name="theme-color" content="#00897B">
+    <link rel="apple-touch-icon" href="apple-touch-icon.png">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="Serene">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <script>
+    (function () {
+        // เก็บปุ่มติดตั้งของ Chrome ไว้ใช้กับปุ่ม "ติดตั้งแอป" ในหน้าข้อมูลส่วนตัว (Chrome ยิงอีเวนต์นี้ครั้งเดียวตอนโหลดหน้า)
+        try {
+            window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); window.__pwaPrompt = e; try { window.dispatchEvent(new Event('pwa-prompt')); } catch (_) { } });
+            window.addEventListener('appinstalled', function () { window.__pwaPrompt = null; window.__pwaDone = true; try { window.dispatchEvent(new Event('pwa-installed')); } catch (_) { } });
+            // ไม่ลง Service Worker ในเบราว์เซอร์ของแอป LINE (หน้านี้ทำงานเหมือนเดิมทุกอย่าง) — ลงเฉพาะเบราว์เซอร์ปกติ/แอปที่ติดตั้งแล้ว
+            if (!/\bLine\//i.test(navigator.userAgent || '') && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+                window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function (e) { console.warn('sw register', e && e.message); }); });
+            }
+        } catch (_) { /* PWA เป็นส่วนเสริม ห้ามกระทบหน้าหลัก */ }
+    })();
+    </script>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
     <script src="https://static.line-scdn.net/liff/edge/versions/2.31.2/sdk.js"></script>
@@ -711,6 +732,51 @@
                     <div class="flex-1 min-w-0">
                         <div class="font-bold text-slate-800 text-lg truncate">{{ userProfile?.displayName }}</div>
                         <div class="text-xs text-slate-400 font-mono truncate">{{ userProfile?.userId?.substring(0, 18) }}...</div>
+                    </div>
+                </div>
+
+                <!-- 📲 ติดตั้งแอปบนมือถือ + 🔔 แจ้งเตือนในแอป (Web Push · ส่งตรงถึงเครื่อง ไม่ผ่าน LINE จึงไม่กินโควต้า) -->
+                <div v-if="pwa.show || wp.show" class="glass-card p-5 mb-4" data-testid="pwa-card">
+                    <div v-if="pwa.show" data-testid="pwa-install">
+                        <h3 class="font-bold text-slate-800 flex items-center gap-2 mb-1"><i class="fa-solid fa-mobile-screen-button text-emerald-500"></i> ติดตั้งเป็นแอปบนมือถือ</h3>
+                        <p v-if="pwa.mode === 'installed' || pwa.mode === 'done'" class="text-sm text-emerald-700 bg-emerald-50 rounded-xl px-3 py-2 mt-2" data-testid="pwa-installed">✅ {{ pwa.mode === 'done' ? 'ติดตั้งแล้ว — เปิดแอปจากไอคอนบนหน้าจอโฮมได้เลย' : 'ติดตั้งแล้ว — คุณกำลังใช้งานแบบแอป' }}</p>
+                        <template v-else-if="pwa.mode === 'prompt'">
+                            <p class="text-xs text-slate-500 mb-3">เปิดจากไอคอนบนหน้าจอโฮมได้เลย ไม่ต้องเข้าผ่านไลน์ทุกครั้ง</p>
+                            <button @click="pwaInstall" :disabled="pwa.busy" data-testid="pwa-install-btn" class="w-full sm:w-auto bg-emerald-500 text-white font-bold rounded-xl px-5 py-2.5 text-sm active:scale-95 disabled:opacity-60"><i class="fa-solid fa-download mr-1"></i> ติดตั้งแอป</button>
+                        </template>
+                        <template v-else-if="pwa.mode === 'line'">
+                            <p class="text-xs text-slate-500 mb-3">ตอนนี้เปิดอยู่ในแอป LINE — ต้องเปิดหน้านี้ในเบราว์เซอร์ก่อน แล้วกด "ติดตั้งแอป" อีกครั้ง</p>
+                            <button @click="pwaOpenExternal" data-testid="pwa-external-btn" class="w-full sm:w-auto bg-emerald-500 text-white font-bold rounded-xl px-5 py-2.5 text-sm active:scale-95"><i class="fa-solid fa-arrow-up-right-from-square mr-1"></i> เปิดในเบราว์เซอร์</button>
+                        </template>
+                        <template v-else-if="pwa.mode === 'ios'">
+                            <p class="text-xs text-slate-500 mb-2">ทำตามนี้ใน Safari เพื่อเพิ่มไอคอนบนหน้าจอโฮม</p>
+                            <ol class="text-sm text-slate-600 space-y-1 list-decimal list-inside" data-testid="pwa-ios-steps">
+                                <li>แตะปุ่ม <b>แชร์</b> <i class="fa-solid fa-arrow-up-from-bracket text-emerald-600"></i> ที่แถบด้านล่างของ Safari</li>
+                                <li>เลื่อนลงแล้วเลือก <b>เพิ่มไปยังหน้าจอโฮม</b></li>
+                                <li>กด <b>เพิ่ม</b> ที่มุมขวาบน</li>
+                            </ol>
+                        </template>
+                        <template v-else>
+                            <p class="text-sm text-slate-600" data-testid="pwa-manual">แตะเมนู <b>⋮</b> ของเบราว์เซอร์ แล้วเลือก <b>ติดตั้งแอป</b> หรือ <b>เพิ่มลงในหน้าจอหลัก</b></p>
+                        </template>
+                    </div>
+                    <div v-if="wp.show" :class="pwa.show ? 'mt-4 pt-4 border-t border-slate-100' : ''" data-testid="wp-box">
+                        <h3 class="font-bold text-slate-800 flex items-center gap-2 mb-1"><i class="fa-solid fa-bell text-emerald-500"></i> แจ้งเตือนในแอป</h3>
+                        <p class="text-xs text-slate-500 mb-3">ส่งตรงถึงเครื่องนี้ ไม่ผ่าน LINE — เปิดหรือปิดได้ทุกเมื่อ</p>
+                        <div v-if="wp.needInstall" data-testid="wp-need-install" class="text-xs text-amber-700 bg-amber-50 rounded-xl px-3 py-2">บน iPhone/iPad ต้องติดตั้งแอปลงหน้าจอโฮมก่อน (ดูขั้นตอนด้านบน) แล้วเปิดแอปจากไอคอน จึงจะเปิดรับแจ้งเตือนได้</div>
+                        <div v-else-if="wp.perm === 'denied'" data-testid="wp-denied" class="text-xs text-rose-700 bg-rose-50 rounded-xl px-3 py-2">การแจ้งเตือนของเว็บนี้ถูกบล็อกอยู่ — ไปที่ <b>การตั้งค่าเบราว์เซอร์ → การตั้งค่าเว็บไซต์ → การแจ้งเตือน</b> แล้วเปลี่ยนเป็น "อนุญาต"</div>
+                        <div v-else>
+                            <div class="flex items-center justify-between gap-3">
+                                <div class="text-sm font-bold" :class="wp.subscribed ? 'text-emerald-700' : 'text-slate-600'" data-testid="wp-state">{{ wp.subscribed ? 'เปิดรับแจ้งเตือนในเครื่องนี้แล้ว' : 'ยังไม่เปิดรับแจ้งเตือน' }}</div>
+                                <button role="switch" :aria-checked="wp.subscribed ? 'true' : 'false'" aria-label="รับแจ้งเตือนในแอป" @click="wp.subscribed ? wpDisable() : wpEnable()" :disabled="wp.busy" data-testid="wp-toggle" class="relative w-12 h-7 rounded-full transition-colors shrink-0 disabled:opacity-60" :style="{ position: 'relative', width: '48px', height: '28px', background: wp.subscribed ? '#10b981' : '#cbd5e1' }">
+                                    <span class="absolute w-6 h-6 rounded-full bg-white shadow transition-transform" :style="{ top: '2px', left: '2px', transform: wp.subscribed ? 'translateX(20px)' : 'none' }"></span>
+                                </button>
+                            </div>
+                            <button v-if="wp.subscribed && wp.senderReady" @click="wpTest" :disabled="wp.busy" data-testid="wp-test-btn" class="mt-3 border border-emerald-300 text-emerald-700 font-bold rounded-xl px-4 py-2 text-sm active:scale-95 disabled:opacity-60"><i class="fa-regular fa-paper-plane mr-1"></i> ส่งทดสอบถึงเครื่องนี้</button>
+                            <p v-if="wp.devices > 0" class="text-[11px] text-slate-400 mt-2" data-testid="wp-devices">เปิดรับแจ้งเตือนอยู่ {{ wp.devices }} เครื่อง</p>
+                        </div>
+                        <p v-if="wp.msg" class="text-xs mt-2 font-bold" :class="wp.msgOk ? 'text-emerald-700' : 'text-rose-600'" data-testid="wp-msg">{{ wp.msg }}</p>
+                        <p class="text-[11px] text-slate-400 mt-2">เก็บเฉพาะรหัสสำหรับส่งแจ้งเตือนถึงเครื่องนี้ ไม่เก็บตำแหน่งหรือข้อมูลส่วนตัวอื่น</p>
                     </div>
                 </div>
 
@@ -6593,6 +6659,8 @@ ${tl ? `<table class="tl"><tr><th>#</th><th>เวลา</th><th>ผู้ดำ
                     // ─── Car Management ───
                     myCars: [], carHouseNumber: null, carLoading: false,
                     // 🚪 รถผู้มาติดต่อ (ผ่านวันเดียว)
+                    pwa: { mode: '', show: false, busy: false, ios: false, standalone: false, inLine: false },   // 📲 ติดตั้งแอป (PWA)
+                    wp: { show: false, loaded: false, supported: false, needInstall: false, perm: 'default', key: '', senderReady: false, devices: 0, subscribed: false, busy: false, msg: '', msgOk: true },   // 🔔 Web Push (สมาชิกเปิดรับเอง)
                     wh: { data: null, loading: false, err: '', spinning: false, angle: 0, slices: [], confetti: [], qr: '', qrFor: '', qrFail: false, bad: {}, descOpen: false },   // 🎡 วงล้อของขวัญ (สมาชิก)
                     wa: { allTypes: ['เจ้าของบ้าน', 'เจ้าของร่วม', 'ผู้อาศัย', 'ผู้เช่า', 'ญาติ', 'อื่นๆ', 'ไม่ระบุ'], house: { q: '', loading: false, err: '', d: null, busy: false, seq: 0, help: false }, rights: { items: [], installed: null }, loading: false, error: '', notInstalled: false, data: null, cfg: { types: ['เจ้าของบ้าน', 'เจ้าของร่วม'], fallback_types: ['ผู้อาศัย', 'ผู้เช่า', 'ญาติ', 'อื่นๆ', 'ไม่ระบุ'], enabled: false, title: 'วงล้อของขวัญ', max_months: 3, start_date: '', end_date: '', claim_note: '', notify_win: true, notify_stock: true, tagline: '', description: '', theme: 'classic', claim_method: 'staff_scan', claim_place: '', claim_hours: '', claim_start: '', claim_end: '' }, cfgErr: '', saving: false, pf: null, pfErr: '', busy: false, canCam: false, scan: { code: '', loading: false, state: '', item: null, msg: '' }, w: { items: [], total: 0, page: 1, hasMore: false, status: 'all', q: '', loading: false, err: '', seq: 0 }, mem: { open: false, loading: false, err: '', d: null, seq: 0 } },   // 🎡 แอดมิน
                     qp: { data: null, loading: false, err: '', creating: false, pass: null, busy: '', cancelId: null, avatarData: '', capturing: false, qrFail: false, qrData: '', imgCache: null, vh: 0 },   // 🎫 QR ผู้มาติดต่อ
@@ -7388,6 +7456,7 @@ ${tl ? `<table class="tl"><tr><th>#</th><th>เวลา</th><th>ผู้ดำ
                 try { _gated = await this.statusGateCheck(); } catch (e) { console.warn('statusGate skipped', e); }
                 this.trackCrmVisit();
                 try { this.actStart(); } catch (e) { console.warn('actStart skipped', e); }   // 📈 มอนิเตอร์การใช้งาน
+                try { setTimeout(() => this.wpBoot(), 4000); } catch (e) { /* ส่วนเสริม */ }   // 🔔 ยืนยันเครื่องที่เปิดรับแจ้งเตือนไว้ (วันละครั้ง · เงียบ)
                 this.chatBindVisibility();
                 this.loadExpiry(true);
                 if (!_gated) this.handleDeepLink().catch(e => console.warn('deep link', e));
@@ -7417,6 +7486,7 @@ ${tl ? `<table class="tl"><tr><th>#</th><th>เวลา</th><th>ผู้ดำ
                     if (newVal === 'visitor') this.loadVisitorPass();
                     if (newVal === 'qrpass') this.loadQrPass(); else this.qpPoll(false);
                     if (newVal === 'wheel') this.whLoad(); else this.whStop();
+                    if (newVal === 'profile') { this.pwaInit(); this.wpLoad(); }   // 📲/🔔 การ์ดติดตั้งแอป + แจ้งเตือนในแอป
                     if (newVal === 'complaints') this.loadMyComplaints(true);
                     if (newVal === 'repairs') this.loadRepairBoard();
                     if (newVal === 'profile' && !this.statusCheckResult) this.checkMyStatus();
@@ -11266,6 +11336,120 @@ ${tl ? `<table class="tl"><tr><th>#</th><th>เวลา</th><th>ผู้ดำ
                         liff.login({ redirectUri: u.toString() });
                     } catch (e) { this.mtNote = 'เข้าสู่ระบบไม่สำเร็จ กรุณาลองใหม่'; }
                 },
+                // ───── 📲 PWA: ติดตั้งแอปบนมือถือ ─────
+                pwaDetect() {
+                    try {
+                        const ua = navigator.userAgent || '';
+                        const inLine = /\bLine\//i.test(ua) || !!(window.liff && liff.isInClient && liff.isInClient());
+                        const ios = /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+                        const standalone = !!(window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+                        const mobile = ios || /Android|Mobi/i.test(ua);
+                        let mode = '';
+                        if (standalone) mode = 'installed'; else if (window.__pwaDone) mode = 'done'; else if (inLine) mode = 'line'; else if (window.__pwaPrompt) mode = 'prompt'; else if (ios) mode = 'ios'; else if (mobile) mode = 'manual';
+                        this.pwa = Object.assign({}, this.pwa, { mode, show: !!mode, ios, standalone, inLine });
+                    } catch (e) { /* ส่วนเสริม ห้ามกระทบหน้าหลัก */ }
+                },
+                pwaInit() {
+                    this.pwaDetect();
+                    if (this._pwaBound) return; this._pwaBound = true;
+                    try { window.addEventListener('pwa-prompt', () => this.pwaDetect()); window.addEventListener('pwa-installed', () => this.pwaDetect()); } catch (e) { /* ignore */ }
+                },
+                async pwaInstall() {
+                    const p = window.__pwaPrompt; if (!p) { this.pwaDetect(); return; }
+                    this.pwa.busy = true;
+                    try { p.prompt(); const r = await p.userChoice; if (r && r.outcome === 'accepted') window.__pwaDone = true; } catch (e) { console.warn('pwaInstall', e); }
+                    finally { window.__pwaPrompt = null; this.pwa.busy = false; this.pwaDetect(); }
+                },
+                pwaOpenExternal() {
+                    const url = location.origin + location.pathname;
+                    try { if (window.liff && liff.openWindow) { liff.openWindow({ url, external: true }); return; } } catch (e) { /* ลอง window.open */ }
+                    try { window.open(url, '_blank'); } catch (e) { /* ignore */ }
+                },
+                // ───── 🔔 Web Push: สมาชิกกดเปิดรับเองเท่านั้น (ตอนนี้ระบบแค่เก็บข้อมูลไว้ — ยังไม่ส่งแจ้งเตือนอะไรเอง ยกเว้นปุ่มทดสอบ) ─────
+                wpKeyBytes(b64) { const p = (b64 + '='.repeat((4 - (b64.length % 4)) % 4)).replace(/-/g, '+').replace(/_/g, '/'); const s = atob(p); const a = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) a[i] = s.charCodeAt(i); return a; },
+                async wpRefOf(ep) { const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(ep)); return Array.from(new Uint8Array(d)).slice(0, 8).map((b) => b.toString(16).padStart(2, '0')).join(''); },
+                wpMsg(t, ok) { this.wp.msg = t || ''; this.wp.msgOk = ok !== false; },
+                async wpPost(action, body) {
+                    const uid = this.userProfile && this.userProfile.userId;
+                    const res = await fetch(`${EDGE_FUNCTION_URL}/api/crm/${action}`, { method: 'POST', headers: this.lineAuthHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify(Object.assign({ userId: uid }, body || {})) });
+                    const d = await res.json().catch(() => ({}));
+                    if (!res.ok) { const er = new Error(d.error || 'ดำเนินการไม่สำเร็จ'); er.code = d.code || ''; throw er; }
+                    return d;
+                },
+                async wpLoad() {
+                    const uid = this.userProfile && this.userProfile.userId; if (!uid) return;
+                    this.pwaDetect();
+                    const supported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+                    const needInstall = !!(this.pwa.ios && !this.pwa.standalone);
+                    try {
+                        const res = await fetch(`${EDGE_FUNCTION_URL}/api/crm/push_config?userId=${encodeURIComponent(uid)}`, { headers: this.lineAuthHeaders() });
+                        const d = await res.json().catch(() => ({}));
+                        if (!res.ok || !d.ok) throw new Error(d.error || 'load');
+                        const cfgOk = !!(d.enabled && d.configured && d.installed);
+                        let sub = null;
+                        if (supported && !needInstall) { try { const reg = await navigator.serviceWorker.getRegistration(); sub = reg ? await reg.pushManager.getSubscription() : null; } catch (e) { sub = null; } }
+                        const ref = sub ? await this.wpRefOf(sub.endpoint) : '';
+                        const known = !!ref && (d.devices || []).some((x) => x.ref === ref);
+                        this.wp = Object.assign({}, this.wp, { loaded: true, supported, needInstall, perm: supported ? Notification.permission : 'unsupported', key: d.public_key || '', senderReady: !!d.sender_ready, devices: (d.devices || []).length, subscribed: !!sub && known, show: cfgOk && !this.pwa.inLine && (needInstall || supported) });   // ในแอป LINE ไม่ลง Service Worker → ไม่แสดงปุ่มแจ้งเตือน
+                        if (sub && !known && cfgOk && Notification.permission === 'granted') { try { await this.wpPost('push_subscribe', { subscription: sub.toJSON(), platform: this.actPlatform(), standalone: this.pwa.standalone }); this.wp.subscribed = true; this.wp.devices += 1; } catch (e) { /* ลองใหม่รอบหน้า */ } }
+                    } catch (e) { this.wp.show = false; }
+                },
+                async wpEnable() {
+                    if (this.wp.busy) return;
+                    this.wp.busy = true; this.wpMsg('');
+                    try {
+                        if (!this.wp.key) throw new Error('ยังไม่พร้อมใช้งาน');
+                        const perm = await Notification.requestPermission(); this.wp.perm = perm;
+                        if (perm !== 'granted') { if (perm === 'denied') this.wpMsg('', true); else this.wpMsg('ยังไม่ได้อนุญาตการแจ้งเตือน', false); return; }
+                        await navigator.serviceWorker.register('sw.js');
+                        const reg = await Promise.race([navigator.serviceWorker.ready, new Promise((_r, rej) => setTimeout(() => rej(new Error('เปิดบริการแจ้งเตือนไม่สำเร็จ ลองใหม่อีกครั้ง')), 10000))]);
+                        let sub = await reg.pushManager.getSubscription();
+                        const opts = { userVisibleOnly: true, applicationServerKey: this.wpKeyBytes(this.wp.key) };
+                        if (!sub) { try { sub = await reg.pushManager.subscribe(opts); } catch (e) { if (e && e.name === 'InvalidStateError') { const old = await reg.pushManager.getSubscription(); if (old) await old.unsubscribe(); sub = await reg.pushManager.subscribe(opts); } else throw e; } }
+                        await this.wpPost('push_subscribe', { subscription: sub.toJSON(), platform: this.actPlatform(), standalone: this.pwa.standalone });
+                        this.wpMsg('เปิดรับแจ้งเตือนแล้ว ✅', true);
+                        try { localStorage.setItem('wp_sync_at', String(Date.now())); } catch (e) { /* ignore */ }
+                    } catch (e) {
+                        const code = e && e.code;
+                        const txt = code === 'disabled' ? 'ขณะนี้หมู่บ้านปิดการแจ้งเตือนในแอปชั่วคราว' : code === 'not_installed' || code === 'not_configured' ? 'ระบบแจ้งเตือนในแอปยังไม่พร้อมใช้งาน' : (e && e.name === 'NotAllowedError') ? 'เบราว์เซอร์ไม่อนุญาตให้เปิดการแจ้งเตือน' : ((e && e.message) || 'เปิดไม่สำเร็จ ลองใหม่อีกครั้ง');
+                        this.wpMsg(txt, false);
+                        // ถ้าระบบถูกปิด/ยังไม่พร้อมระหว่างที่หน้าเปิดอยู่ ส่วนแจ้งเตือนจะถูกซ่อน (ข้อความด้านบนหายไปด้วย) → แจ้งซ้ำเป็น toast
+                        if (code === 'disabled' || code === 'not_installed' || code === 'not_configured') { try { Swal.fire({ toast: true, position: 'top', icon: 'info', title: txt, showConfirmButton: false, timer: 3500 }); } catch (e2) { /* ignore */ } }
+                    } finally { this.wp.busy = false; await this.wpLoad(); }
+                },
+                async wpDisable() {
+                    if (this.wp.busy) return;
+                    this.wp.busy = true; this.wpMsg('');
+                    try {
+                        const reg = await navigator.serviceWorker.getRegistration(); const sub = reg ? await reg.pushManager.getSubscription() : null;
+                        if (sub) { try { await this.wpPost('push_unsubscribe', { endpoint: sub.endpoint }); } catch (e) { /* ยกเลิกฝั่งเครื่องต่อได้ */ } await sub.unsubscribe(); }
+                        this.wpMsg('ปิดการแจ้งเตือนในเครื่องนี้แล้ว', true);
+                    } catch (e) { this.wpMsg((e && e.message) || 'ปิดไม่สำเร็จ ลองใหม่อีกครั้ง', false); }
+                    finally { this.wp.busy = false; await this.wpLoad(); }
+                },
+                async wpTest() {
+                    if (this.wp.busy) return;
+                    this.wp.busy = true; this.wpMsg('');
+                    try {
+                        const reg = await navigator.serviceWorker.getRegistration(); const sub = reg ? await reg.pushManager.getSubscription() : null;
+                        const r = await this.wpPost('push_test', sub ? { endpoint: sub.endpoint } : {});
+                        if (r.ok) this.wpMsg('ส่งแล้ว — ดูที่แถบแจ้งเตือนของเครื่อง', true);
+                        else this.wpMsg(r.code === 'device_gone' ? 'เครื่องนี้ถูกยกเลิกการรับแจ้งเตือนแล้ว กรุณาเปิดรับใหม่' : 'ส่งไม่สำเร็จ ลองปิดแล้วเปิดรับแจ้งเตือนใหม่', false);
+                    } catch (e) { this.wpMsg(e && e.code === 'sender_not_ready' ? 'ระบบส่งแจ้งเตือนยังไม่พร้อมใช้งาน' : ((e && e.message) || 'ส่งไม่สำเร็จ'), false); }
+                    finally { this.wp.busy = false; await this.wpLoad(); }
+                },
+                // ยืนยันเครื่องที่เปิดรับไว้แล้วทุก ~1 วัน (ให้ระบบรู้ว่าเครื่องยังใช้อยู่ / อัปเดตที่อยู่ปลายทางถ้าเบราว์เซอร์เปลี่ยน) — เงียบ ไม่ถามผู้ใช้
+                async wpBoot() {
+                    try {
+                        if (!('serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window) || Notification.permission !== 'granted') return;
+                        let last = 0; try { last = Number(localStorage.getItem('wp_sync_at') || 0); } catch (e) { last = 0; }
+                        if (Date.now() - last < 86400000) return;
+                        const reg = await navigator.serviceWorker.getRegistration(); const sub = reg ? await reg.pushManager.getSubscription() : null; if (!sub) return;
+                        await this.wpPost('push_subscribe', { subscription: sub.toJSON(), platform: this.actPlatform(), standalone: this.pwa.standalone || this.pwaStandaloneNow() });
+                        try { localStorage.setItem('wp_sync_at', String(Date.now())); } catch (e) { /* ignore */ }
+                    } catch (e) { /* ไม่กระทบหน้าหลัก */ }
+                },
+                pwaStandaloneNow() { try { return !!(window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true; } catch (e) { return false; } },
                 lineAuthHeaders(extra) {
                     let t = '';
                     try { t = (window.liff && liff.getAccessToken && liff.getAccessToken()) || ''; } catch (e) { t = ''; }
