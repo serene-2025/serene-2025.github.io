@@ -12315,8 +12315,8 @@ async function updateAllUserProfiles() {
         // หน้าเดียว 5 แท็บ: Dashboard/มอนิเตอร์ · ของรางวัล · ผู้โชคดี · ตั้งค่า · สแกนรับของ — เรียก API เดียวกับหน้า CRM (/api/admin/audience/wheel_admin_*)
         // สิทธิ์ = โมดูล rewardsManage หรือ crmRewards (ตรงกับ server) · ไม่เขียนตารางตรง (ตาราง wheel_* ปิด RLS ให้ service_role เท่านั้น)
         const GW = { tab: 'dash', days: 30, stats: null, ov: null, loading: false, err: '', notInstalled: false, timer: null, charts: {}, cfgErr: '', saving: false, busy: false,
-            w: { status: 'all', q: '', page: 1, items: [], total: 0, hasMore: false, loading: false, err: '', seq: 0 }, pf: null, scan: { code: '', state: '', item: null, msg: '', loading: false } };
-        const GW_TABS = [['dash', '📊', 'Dashboard'], ['prizes', '🎁', 'ของรางวัล'], ['winners', '🏆', 'ผู้โชคดี'], ['settings', '⚙️', 'ตั้งค่า'], ['scan', '📷', 'สแกนรับของ']];
+            w: { status: 'all', q: '', page: 1, items: [], total: 0, hasMore: false, loading: false, err: '', seq: 0 }, pf: null, scan: { code: '', state: '', item: null, msg: '', loading: false }, h: { q: '', d: null, loading: false, err: '', seq: 0, busy: false, rights: [], installed: null, help: false } };
+        const GW_TABS = [['dash', '📊', 'Dashboard'], ['prizes', '🎁', 'ของรางวัล'], ['winners', '🏆', 'ผู้โชคดี'], ['settings', '⚙️', 'ตั้งค่า'], ['house', '🏠', 'สิทธิ์รายบ้าน'], ['scan', '📷', 'สแกนรับของ']];
         const gwN = (n) => Number(n || 0).toLocaleString('th-TH');
         const gwE = (s) => escapeHtml(String(s == null ? '' : s));
         const gwDT = (iso) => { const t = Date.parse(String(iso || '')); return Number.isFinite(t) ? new Date(t).toLocaleString('th-TH', { timeZone: 'Asia/Bangkok', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—'; };
@@ -12357,12 +12357,60 @@ async function updateAllUserProfiles() {
             el.innerHTML = GW_TABS.map(([id, ic, lb]) => '<button onclick="gwTab(\'' + id + '\')" data-testid="gw-tab-' + id + '" class="shrink-0 px-4 py-2.5 rounded-2xl text-sm font-bold transition-all ' + (GW.tab === id ? 'text-white shadow-md' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50') + '"' + (GW.tab === id ? ' style="background:linear-gradient(135deg,#f43f5e,#f59e0b)"' : '') + '>' + ic + ' ' + lb + '</button>').join('');
             const chip = document.getElementById('gw-chip'); if (chip) chip.innerHTML = gwStatusChip((GW.stats && GW.stats.settings) || (GW.ov && GW.ov.settings));
         }
+        // 👤 รูปโปรไฟล์ LINE ของผู้ได้รางวัล (กดแล้วเปิดข้อมูลสมาชิก) · รูปหลักโหลดไม่ได้ → รูปสำรอง → ตัวอักษรแรกของชื่อ
+        const gwIni = (m, fb) => { const t = String((m && (m.name || m.line_name)) || fb || '').trim(); return t ? Array.from(t)[0] : '👤'; };
+        function gwPicErr(img) {
+            const alt = img.dataset.alt;
+            if (alt && img.getAttribute('src') !== alt) { img.dataset.alt = ''; img.src = alt; return; }
+            const sp = document.createElement('span'); sp.textContent = img.dataset.ini || '👤'; img.replaceWith(sp);
+        }
+        function gwPicHtml(m, fb, cls) {
+            const ini = gwE(gwIni(m, fb));
+            return m && m.pic
+                ? '<img src="' + gwE(m.pic) + '" alt="" referrerpolicy="no-referrer" data-alt="' + gwE(m.pic_alt || '') + '" data-ini="' + ini + '" onerror="gwPicErr(this)" class="w-full h-full object-cover ' + (cls || '') + '">'
+                : '<span>' + ini + '</span>';
+        }
+        function gwAvatar(id, m, fb, size, testid) {
+            return '<button type="button" onclick="gwMember(' + Number(id) + ')" title="กดดูข้อมูลสมาชิก" aria-label="ดูข้อมูลสมาชิก" data-testid="' + testid + '" class="shrink-0 rounded-full bg-rose-100 text-rose-600 overflow-hidden flex items-center justify-center font-extrabold ring-2 ring-white shadow-sm hover:ring-rose-300" style="width:' + size + 'px;height:' + size + 'px">' + gwPicHtml(m, fb) + '</button>';
+        }
+        const gwLineHtml = (m, tid) => '<div class="text-xs text-emerald-700 truncate"' + (tid ? ' data-testid="' + tid + '"' : '') + '>💬 ' + gwE((m && m.line_name) || 'ไม่พบชื่อ LINE') + (m && !m.exists ? ' <span class="text-amber-600">· ไม่อยู่ในทะเบียนแล้ว</span>' : '') + '</div>';
+        const GWM = { seq: 0 };
+        async function gwMember(id) {
+            const seq = ++GWM.seq;
+            openFormModal('👤 ข้อมูลสมาชิกผู้ได้รางวัล', '<div class="text-center text-slate-400 py-8" data-testid="gw-mem-loading">⏳ กำลังโหลด...</div>');
+            try {
+                const d = await gwApi('wheel_admin_member?id=' + encodeURIComponent(id));
+                if (seq !== GWM.seq) return;
+                const m = d.member || {}, sp = d.spin || {}, row = (k, v) => '<div class="flex justify-between gap-3"><span class="text-slate-500">' + k + '</span><b class="text-right">' + v + '</b></div>';
+                const phone = m.phone ? (m.phone_masked ? gwE(m.phone) + ' <span class="font-normal text-[10px] text-slate-400">(ปิดบางส่วน)</span>' : '<a href="tel:' + gwE(m.phone) + '" class="text-rose-600 underline">' + gwE(m.phone) + '</a>') : '—';
+                const chips = (m.living_status ? '<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-100 text-sky-700">' + gwE(m.living_status) + '</span> ' : '') +
+                    (m.status_confirmed === true ? '<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700">✅ ยืนยันสถานะแล้ว</span> ' : m.status_confirmed === false ? '<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-700">🔓 ยังไม่ยืนยันสถานะ</span> ' : '') +
+                    (m.owner_verification && m.owner_verification.status === 'verified' ? '<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-violet-100 text-violet-700">🏅 ยืนยันเจ้าของแล้ว</span>' : '');
+                const mates = (d.housemates || []).map(x => '<div class="flex items-center gap-2.5 py-1.5 border-t border-slate-100 first:border-0"><div class="w-9 h-9 shrink-0 rounded-full bg-slate-100 text-slate-500 overflow-hidden flex items-center justify-center text-sm font-bold">' + gwPicHtml(x, '') + '</div><div class="min-w-0 flex-1"><div class="text-sm font-bold text-slate-700 truncate">' + gwE(x.name || x.line_name || '—') + (x.is_spinner ? ' <span class="text-[10px] font-bold text-rose-600">🎡 ผู้หมุน</span>' : '') + '</div><div class="text-[11px] text-slate-400 truncate">' + gwE(x.living_status || '—') + (x.line_name ? ' · LINE: ' + gwE(x.line_name) : '') + '</div></div></div>').join('');
+                openFormModal('👤 ข้อมูลสมาชิกผู้ได้รางวัล',
+                    '<div class="text-left" data-testid="gw-mem">' +
+                    '<div class="flex items-center gap-4"><div class="w-20 h-20 shrink-0 rounded-full bg-rose-100 text-rose-600 overflow-hidden flex items-center justify-center text-3xl font-extrabold ring-4 ring-rose-50" data-testid="gw-mem-pic">' + gwPicHtml(m, sp.user_name) + '</div>' +
+                    '<div class="min-w-0"><div class="text-lg font-extrabold text-slate-800 break-words" data-testid="gw-mem-name">' + gwE(m.name || sp.user_name || 'ไม่ทราบชื่อ') + '</div>' +
+                    '<div class="text-xs text-emerald-700 break-words" data-testid="gw-mem-line">💬 ' + gwE(m.line_name || 'ไม่พบชื่อ LINE') + '</div><div class="flex flex-wrap gap-1 mt-1.5">' + chips + '</div></div></div>' +
+                    (!m.exists ? '<div class="mt-3 text-xs rounded-xl bg-amber-50 border border-amber-200 text-amber-800 p-2.5" data-testid="gw-mem-gone">⚠️ ไม่พบสมาชิกคนนี้ในทะเบียนแล้ว (อาจถูกลบหรือเปลี่ยนบัญชี LINE) — แสดงเท่าที่ระบบยังเก็บไว้</div>' :
+                        '<div class="mt-4 rounded-2xl bg-slate-50 p-3 text-sm space-y-1.5" data-testid="gw-mem-info">' + row('บ้านเลขที่', gwE(m.house_no || '—') + (m.soi ? ' ซอย ' + gwE(m.soi) : '')) + row('เบอร์โทร', '<span data-testid="gw-mem-phone">' + phone + '</span>') +
+                        row('ลงทะเบียนเมื่อ', m.created_at ? gwDT(m.created_at) : '—') + row('เข้าใช้ล่าสุด', (m.last_visit_at ? gwDT(m.last_visit_at) : '—') + (m.visit_count != null ? ' <span class="font-normal text-slate-400">(' + gwN(m.visit_count) + ' ครั้ง)</span>' : '')) + '</div>') +
+                    (sp.proxy ? '<div class="mt-3 text-xs rounded-xl bg-amber-50 border border-amber-200 text-amber-800 p-2.5 font-bold" data-testid="gw-mem-proxy">⚠️ ' + gwE(sp.spinner_type || 'ผู้เช่า') + 'หมุนแทน — บ้านนี้ไม่มีเจ้าของลงทะเบียนตอนหมุน</div>' : '') +
+                    '<div class="mt-3 rounded-2xl border border-rose-100 bg-rose-50/60 p-3 text-sm" data-testid="gw-mem-prize"><div class="font-extrabold text-slate-800">' + gwE(sp.prize_emoji || '🎁') + ' ' + gwE(sp.prize_name) + ' <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ' + (sp.status === 'claimed' ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700') + '">' + (sp.status === 'claimed' ? 'รับแล้ว' : 'รอรับ') + '</span></div>' +
+                    '<div class="text-xs text-slate-500 mt-0.5">หมุนเมื่อ ' + gwDT(sp.created_at) + ' · ค้างค่าส่วนกลาง ' + (sp.arrears_months == null ? '—' : sp.arrears_months + ' เดือน') + '</div>' + (sp.claimed_at ? '<div class="text-xs text-slate-500">รับของ ' + gwDT(sp.claimed_at) + (sp.claimed_by ? ' โดย ' + gwE(sp.claimed_by) : '') + '</div>' : '') + '</div>' +
+                    (mates ? '<div class="mt-3" data-testid="gw-mem-mates"><div class="text-xs font-bold text-slate-500 mb-1.5">สมาชิกในบ้านเดียวกัน (' + (d.housemates || []).length + ')</div>' + mates + '</div>' : '') + '<button onclick="gwHouseFromMem(this)" data-hn="' + gwE(sp.house_no || '') + '" data-testid="gw-mem-house" class="w-full mt-4 py-2.5 rounded-xl bg-violet-50 text-violet-700 font-bold text-sm">🏠 จัดการสิทธิ์ของบ้านนี้</button></div>');
+            } catch (e) {
+                if (seq !== GWM.seq) return;
+                openFormModal('👤 ข้อมูลสมาชิกผู้ได้รางวัล', '<div class="text-center text-rose-600 py-6 font-bold" data-testid="gw-mem-err">โหลดข้อมูลสมาชิกไม่สำเร็จ: ' + gwE((e && e.message) || '') + '</div>');
+            }
+        }
         function gwBody(html) { const el = document.getElementById('gw-body'); if (el) el.innerHTML = html; }
         function gwDestroyCharts() { Object.values(GW.charts).forEach(c => { try { c.destroy(); } catch (_) { } }); GW.charts = {}; }
         async function gwTab(id) {
             if (GW.pf && GW.tab === 'prizes' && id !== 'prizes') { /* ทิ้งฟอร์มที่ยังไม่บันทึก */ GW.pf = null; }
             GW.tab = id; gwTabs();
             if (id === 'winners' && !GW.w.items.length) gwWLoad(true);
+            if (id === 'house') gwRightsLoad();
             gwRender();
             if (id === 'scan') setTimeout(() => { const el = document.getElementById('gw-scan-input'); if (el) el.focus(); }, 50);
         }
@@ -12383,7 +12431,7 @@ async function updateAllUserProfiles() {
             if (GW.notInstalled) { gwBody('<div class="glass rounded-3xl p-8 text-center" data-testid="gw-not-installed"><div class="text-4xl mb-2">🛠️</div><div class="font-bold text-slate-800">ยังไม่ได้ติดตั้งตารางวงล้อของขวัญ</div><div class="text-sm text-slate-500 mt-1">รันไฟล์ <b>migration_gift_wheel.sql</b> ใน Supabase SQL Editor แล้วกดรีเฟรช</div></div>'); return; }
             if (GW.err && !GW.stats) { gwBody('<div class="glass rounded-3xl p-8 text-center text-rose-600 font-bold" data-testid="gw-error">' + gwE(GW.err) + '<div class="mt-3"><button onclick="gwLoad()" class="px-4 py-2 rounded-xl bg-rose-600 text-white text-sm">ลองใหม่</button></div></div>'); return; }
             if (!GW.stats || !GW.ov) { gwBody('<div class="text-center py-16 text-slate-400">⏳ กำลังโหลด...</div>'); return; }
-            if (GW.tab === 'dash') gwRenderDash(); else if (GW.tab === 'prizes') gwRenderPrizes(); else if (GW.tab === 'winners') gwRenderWinners(); else if (GW.tab === 'settings') gwRenderSettings(); else gwRenderScan();
+            if (GW.tab === 'dash') gwRenderDash(); else if (GW.tab === 'prizes') gwRenderPrizes(); else if (GW.tab === 'winners') gwRenderWinners(); else if (GW.tab === 'settings') gwRenderSettings(); else if (GW.tab === 'house') gwRenderHouse(); else gwRenderScan();
         }
         // ───────── 📊 Dashboard / มอนิเตอร์ ─────────
         function gwKpi(icon, label, value, sub, tid, tone) {
@@ -12572,7 +12620,7 @@ async function updateAllUserProfiles() {
             const w = GW.w;
             gwBody('<div class="glass rounded-3xl p-4 mb-3"><div class="flex flex-wrap gap-2 items-center">' +
                 [['all', 'ทั้งหมด'], ['won', 'รอรับของ'], ['claimed', 'รับแล้ว']].map(([k, l]) => '<button onclick="gwWSet(\'' + k + '\')" data-testid="gw-wf-' + k + '" class="px-3 py-1.5 rounded-xl text-xs font-bold ' + (w.status === k ? 'bg-slate-800 text-white' : 'bg-slate-100 text-slate-600') + '">' + l + '</button>').join('') +
-                '<input id="gw-wq" data-testid="gw-wq" value="' + gwE(w.q) + '" oninput="gwWSearch(this.value)" placeholder="ค้นหาบ้านเลขที่ / ชื่อ / ของรางวัล / รหัส" class="flex-1 min-w-[180px] border border-slate-200 rounded-xl px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-rose-200">' +
+                '<input id="gw-wq" data-testid="gw-wq" value="' + gwE(w.q) + '" oninput="gwWSearch(this.value)" placeholder="ค้นหาบ้านเลขที่ / ชื่อ / ชื่อ LINE / ของรางวัล / รหัส" class="flex-1 min-w-[180px] border border-slate-200 rounded-xl px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-rose-200">' +
                 '<button onclick="gwExportCsv(this)" data-testid="gw-export" class="px-3 py-2 rounded-xl bg-emerald-50 text-emerald-700 text-xs font-bold">⬇️ ส่งออก CSV</button></div></div><div id="gw-wlist"></div>');
             gwRenderWinnersList();
         }
@@ -12581,11 +12629,11 @@ async function updateAllUserProfiles() {
             if (w.err) { el.innerHTML = '<div class="glass rounded-3xl p-6 text-center text-rose-600 font-bold" data-testid="gw-w-err">' + gwE(w.err) + '</div>'; return; }
             if (!w.items.length) { el.innerHTML = '<div class="glass rounded-3xl p-10 text-center text-slate-400" data-testid="gw-w-empty">' + (w.loading ? '⏳ กำลังโหลด...' : 'ไม่พบรายการ') + '</div>'; return; }
             el.innerHTML = '<div class="text-xs text-slate-500 mb-2" data-testid="gw-w-total">พบ ' + gwN(w.total) + ' รายการ</div><div class="space-y-2">' + w.items.map(r =>
-                '<div class="glass rounded-2xl p-3 flex items-center gap-3 flex-wrap" data-testid="gw-win-' + r.id + '">' + gwImgOrEmoji(r.prize_image, r.prize_emoji, 44) +
+                '<div class="glass rounded-2xl p-3 flex items-center gap-3 flex-wrap" data-testid="gw-win-' + r.id + '">' + gwAvatar(r.id, r.member, r.user_name, 48, 'gw-avatar-' + r.id) + gwImgOrEmoji(r.prize_image, r.prize_emoji, 44) +
                 '<div class="flex-1 min-w-[160px]"><div class="font-bold text-slate-800">' + gwE(r.prize_name) + ' <span class="text-xs font-bold px-2 py-0.5 rounded-full ' + (r.status === 'claimed' ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700') + '" data-testid="gw-wstatus-' + r.id + '">' + (r.status === 'claimed' ? 'รับแล้ว' : 'รอรับของ') + '</span></div>' +
-                '<div class="text-xs text-slate-500">บ้าน ' + gwE(r.house_no) + (r.soi ? ' ซอย ' + gwE(r.soi) : '') + ' · ' + gwE(r.user_name || '—') + ' · ค้าง ' + (r.arrears_months == null ? '?' : r.arrears_months) + ' เดือน</div>' +
+                '<div class="text-xs text-slate-500">บ้าน ' + gwE(r.house_no) + (r.soi ? ' ซอย ' + gwE(r.soi) : '') + ' · ' + gwE((r.member && r.member.name) || r.user_name || '—') + ' · ค้าง ' + (r.arrears_months == null ? '?' : r.arrears_months) + ' เดือน</div>' + gwLineHtml(r.member, 'gw-line-' + r.id) + (r.proxy ? '<div class="text-[11px] font-bold text-amber-700" data-testid="gw-proxy-' + r.id + '">⚠️ ' + gwE(r.spinner_type || 'ผู้เช่า') + 'หมุนแทน — บ้านนี้ไม่มีเจ้าของลงทะเบียน · ตรวจเอกสารก่อนจ่ายของ</div>' : '') +
                 '<div class="text-[11px] text-slate-400">หมุน ' + gwDT(r.created_at) + (r.status === 'claimed' ? ' · จ่าย ' + gwDT(r.claimed_at) + (r.claimed_by ? ' โดย ' + gwE(r.claimed_by) : '') : '') + (r.claim_code ? ' · รหัส ' + gwE(r.claim_code) : '') + '</div></div>' +
-                '<div class="flex gap-1.5"><button onclick="gwClaim(' + r.id + ')" data-testid="gw-claim-' + r.id + '" class="px-3 py-1.5 rounded-lg text-xs font-bold ' + (r.status === 'claimed' ? 'bg-slate-100 text-slate-600' : 'bg-emerald-600 text-white') + '">' + (r.status === 'claimed' ? 'ยกเลิกการรับ' : 'จ่ายของแล้ว') + '</button><button onclick="gwReset(' + r.id + ')" data-testid="gw-reset-' + r.id + '" class="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-600 text-xs font-bold">คืนสิทธิ์</button></div></div>').join('') + '</div>' +
+                '<div class="flex gap-1.5"><button onclick="gwHouseGoId(' + r.id + ')" data-testid="gw-house-' + r.id + '" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-violet-50 text-violet-700">🏠 สิทธิ์บ้าน</button><button onclick="gwClaim(' + r.id + ')" data-testid="gw-claim-' + r.id + '" class="px-3 py-1.5 rounded-lg text-xs font-bold ' + (r.status === 'claimed' ? 'bg-slate-100 text-slate-600' : 'bg-emerald-600 text-white') + '">' + (r.status === 'claimed' ? 'ยกเลิกการรับ' : 'จ่ายของแล้ว') + '</button><button onclick="gwReset(' + r.id + ')" data-testid="gw-reset-' + r.id + '" class="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-600 text-xs font-bold">คืนสิทธิ์</button></div></div>').join('') + '</div>' +
                 (w.hasMore ? '<div class="text-center mt-3"><button onclick="gwWMore()" data-testid="gw-wmore" class="px-5 py-2 rounded-xl bg-white border border-slate-200 text-sm font-bold text-slate-600">' + (w.loading ? '⏳' : 'โหลดเพิ่ม') + '</button></div>' : '');
         }
         function gwWSet(st) { GW.w.status = st; gwRenderWinners(); gwWLoad(true); }
@@ -12611,8 +12659,8 @@ async function updateAllUserProfiles() {
             try {
                 const rows = []; let page = 1;
                 for (; page <= 200; page++) { const d = await gwApi('wheel_admin_winners?status=' + encodeURIComponent(GW.w.status) + '&q=' + encodeURIComponent(GW.w.q || '') + '&page=' + page); rows.push(...d.items); if (!d.has_more) break; }
-                const head = ['บ้านเลขที่', 'ซอย', 'ผู้หมุน', 'ของรางวัล', 'ค้าง(เดือน)', 'วันที่หมุน', 'สถานะ', 'วันที่จ่ายของ', 'ผู้จ่ายของ'];
-                const lines = [head.map(gwCsvCell).join(',')].concat(rows.map(r => [r.house_no, r.soi, r.user_name, r.prize_name, r.arrears_months, r.created_at, r.status === 'claimed' ? 'รับแล้ว' : 'รอรับของ', r.claimed_at || '', r.claimed_by || ''].map(gwCsvCell).join(',')));
+                const head = ['บ้านเลขที่', 'ซอย', 'ผู้หมุน', 'ชื่อ LINE', 'ของรางวัล', 'ค้าง(เดือน)', 'วันที่หมุน', 'สถานะ', 'วันที่จ่ายของ', 'ผู้จ่ายของ', 'หมุนแทน'];
+                const lines = [head.map(gwCsvCell).join(',')].concat(rows.map(r => [r.house_no, r.soi, (r.member && r.member.name) || r.user_name, (r.member && r.member.line_name) || '', r.prize_name, r.arrears_months, r.created_at, r.status === 'claimed' ? 'รับแล้ว' : 'รอรับของ', r.claimed_at || '', r.claimed_by || '', r.proxy ? 'ใช่ (' + (r.spinner_type || '') + ')' : ''].map(gwCsvCell).join(',')));
                 const blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
                 const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'gift_wheel_winners_' + new Date().toISOString().slice(0, 10) + '.csv'; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
                 showToast('ส่งออก ' + rows.length + ' รายการแล้ว', 'success');
@@ -12630,6 +12678,7 @@ async function updateAllUserProfiles() {
                 '<div class="grid grid-cols-1 sm:grid-cols-2 gap-3"><div><label class="block text-xs font-bold text-slate-600 mb-1">วันที่เริ่ม (ว่าง = ไม่จำกัด)</label><input id="gw-s-start" data-testid="gw-s-start" type="date" value="' + gwE(s.start_date || '') + '" class="' + fld + '"></div>' +
                 '<div><label class="block text-xs font-bold text-slate-600 mb-1">วันที่สิ้นสุด (ว่าง = ไม่จำกัด)</label><input id="gw-s-end" data-testid="gw-s-end" type="date" value="' + gwE(s.end_date || '') + '" class="' + fld + '"></div></div>' +
                 '<div><label class="block text-xs font-bold text-slate-600 mb-1">วิธีรับของ (แสดงให้ผู้ได้รางวัล)</label><textarea id="gw-s-note" data-testid="gw-s-note" rows="3" maxlength="300" class="' + fld + '" placeholder="เช่น รับของได้ที่สำนักงานนิติฯ พร้อมแสดง QR">' + gwE(s.claim_note || '') + '</textarea></div>' +
+                gwTypesBox(s) +
                 '<div class="rounded-xl bg-slate-50 border border-slate-200 p-3" data-testid="gw-s-notify"><div class="text-xs font-bold text-slate-600 mb-2">🔔 แจ้งเตือนแอดมิน</div>' +
                 '<label class="flex items-center gap-2 text-sm text-slate-700 mb-1.5"><input id="gw-s-nwin" data-testid="gw-s-nwin" type="checkbox" ' + (s.notify_win !== false ? 'checked' : '') + '> แจ้งเมื่อมีสมาชิกหมุนได้ของรางวัล</label>' +
                 '<label class="flex items-center gap-2 text-sm text-slate-700"><input id="gw-s-nstock" data-testid="gw-s-nstock" type="checkbox" ' + (s.notify_stock !== false ? 'checked' : '') + '> แจ้งเมื่อของรางวัลใกล้หมด / หมด / ไม่เหลือของที่ออกได้</label>' +
@@ -12643,17 +12692,122 @@ async function updateAllUserProfiles() {
             const mmRaw = String(v('gw-s-max')).trim(), mm = Number(mmRaw), start = v('gw-s-start'), end = v('gw-s-end');
             if (!/^\d{1,2}$/.test(mmRaw) || mm < 0 || mm > 24) return err('จำนวนเดือนที่ค้างได้ต้องเป็นเลขจำนวนเต็ม 0–24');
             if (start && end && start > end) return err('วันที่เริ่มต้องไม่หลังวันที่สิ้นสุด');
+            const pick = (k) => Array.from(document.querySelectorAll('[data-gw-type="' + k + '"][data-on="1"]')).map(b => b.getAttribute('data-v'));
+            const types = pick('types'), fallback = pick('fallback');
+            if (!types.length) return err('ต้องเลือกสถานะที่หมุนได้เสมออย่างน้อย 1 อย่าง');
             if (btn) btn.disabled = true;
             try {
-                await gwApi('wheel_admin_settings_save', { method: 'POST', body: JSON.stringify({ enabled: !!document.getElementById('gw-s-enabled').checked, max_months: mm, start_date: start || '', end_date: end || '', title: v('gw-s-title').trim(), claim_note: v('gw-s-note').trim(), notify_win: !!document.getElementById('gw-s-nwin').checked, notify_stock: !!document.getElementById('gw-s-nstock').checked }) });
+                await gwApi('wheel_admin_settings_save', { method: 'POST', body: JSON.stringify({ types, fallback_types: fallback, enabled: !!document.getElementById('gw-s-enabled').checked, max_months: mm, start_date: start || '', end_date: end || '', title: v('gw-s-title').trim(), claim_note: v('gw-s-note').trim(), notify_win: !!document.getElementById('gw-s-nwin').checked, notify_stock: !!document.getElementById('gw-s-nstock').checked }) });
                 showToast('✅ บันทึกการตั้งค่าแล้ว', 'success'); await gwReloadAll();
             } catch (e) { err((e && e.message) || 'บันทึกไม่สำเร็จ'); }
             finally { if (btn) btn.disabled = false; }
+        }
+
+        // ───────── 👥 สิทธิ์ตามสถานะสมาชิก (ตั้งค่า) ─────────
+        const gwTypeCls = (on, tone) => 'px-3 py-1.5 rounded-full text-xs font-bold border-2 transition ' + (on ? (tone === 'f' ? 'bg-amber-500 border-amber-500 text-white' : 'bg-sky-600 border-sky-600 text-white') : 'bg-white border-slate-200 text-slate-500');
+        function gwTypesBox(s) {
+            const all = Array.isArray(s.all_types) && s.all_types.length ? s.all_types : ['เจ้าของบ้าน', 'เจ้าของร่วม', 'ผู้อาศัย', 'ผู้เช่า', 'ญาติ', 'อื่นๆ', 'ไม่ระบุ'];
+            const A = Array.isArray(s.types) ? s.types : ['เจ้าของบ้าน', 'เจ้าของร่วม'], F = Array.isArray(s.fallback_types) ? s.fallback_types : [];
+            const chips = (k, list, tone) => all.map(t => '<button type="button" data-gw-type="' + k + '" data-v="' + gwE(t) + '" data-tone="' + tone + '" data-on="' + (list.includes(t) ? '1' : '0') + '" onclick="gwTypeToggle(this)" data-testid="gw-type-' + k + '-' + gwE(t) + '" class="' + gwTypeCls(list.includes(t), tone) + '">' + gwE(t) + '</button>').join('');
+            return '<div class="rounded-xl border border-sky-100 bg-sky-50/50 p-3" data-testid="gw-s-types"><div class="text-xs font-extrabold text-sky-700 mb-1">👥 ใครหมุนได้ (ตามสถานะสมาชิก)</div>' +
+                '<div class="text-[11px] text-slate-500 mb-2">บ้านหนึ่งหมุนได้ 1 สิทธิ์ · ดูจากสถานะที่สมาชิกยืนยันไว้ในทะเบียน</div>' +
+                '<div class="text-xs font-bold text-slate-600 mb-1">หมุนได้เสมอ</div><div class="flex flex-wrap gap-1.5 mb-3">' + chips('types', A, 't') + '</div>' +
+                '<div class="text-xs font-bold text-slate-600 mb-1">หมุนแทนได้ <span class="font-normal text-slate-400">(เฉพาะบ้านที่ยังไม่มีเจ้าของบ้าน/เจ้าของร่วมลงทะเบียนเลย)</span></div><div class="flex flex-wrap gap-1.5 mb-2">' + chips('fallback', F, 'f') + '</div>' +
+                '<div class="text-[11px] text-slate-500">ผู้หมุนแทนจะติดป้าย "⚠️ หมุนแทน" ในรายชื่อผู้โชคดี/หน้าสแกน เพื่อให้ตรวจเอกสารก่อนจ่ายของ · ปิดทั้งหมด = ผู้เช่าหมุนไม่ได้เลยถ้าไม่มีเจ้าของ · กำหนดผู้รับสิทธิ์รายบ้านเพื่อข้ามกติกานี้ได้ที่แท็บ "สิทธิ์รายบ้าน"</div></div>';
+        }
+        function gwTypeToggle(b) { const on = b.getAttribute('data-on') !== '1'; b.setAttribute('data-on', on ? '1' : '0'); b.className = gwTypeCls(on, b.getAttribute('data-tone')); }
+        // ───────── 🏠 สิทธิ์รายบ้าน / ข้อพิพาท ─────────
+        async function gwRightsLoad() {
+            try { const d = await gwApi('wheel_admin_rights_list'); GW.h.rights = d.items || []; GW.h.installed = d.installed !== false; } catch (_) { GW.h.rights = []; GW.h.installed = null; }
+            if (GW.tab === 'house') gwRenderHouse();
+        }
+        async function gwHouseOpen(hn) {
+            const h = GW.h, seq = ++h.seq; h.q = String(hn || '').trim(); h.err = ''; if (!h.q) { gwRenderHouse(); return; }
+            h.loading = true; gwRenderHouse();
+            try { const d = await gwApi('wheel_admin_house?house_no=' + encodeURIComponent(h.q)); if (seq !== h.seq) return; h.d = d; }
+            catch (e) { if (seq === h.seq) { h.d = null; h.err = 'โหลดข้อมูลบ้านไม่สำเร็จ: ' + ((e && e.message) || ''); } }
+            finally { if (seq === h.seq) { h.loading = false; gwRenderHouse(); } }
+        }
+        function gwHouseGoId(id) { const r = GW.w.items.find(x => x.id === id); if (!r) return; GW.tab = 'house'; gwTabs(); gwRender(); gwRightsLoad(); gwHouseOpen(r.house_no); }
+        function gwHouseFromMem(btn) { const hn = btn && btn.getAttribute('data-hn'); try { closeModal(); } catch (_) { /* ignore */ } if (hn) { GW.tab = 'house'; gwTabs(); gwRender(); gwRightsLoad(); gwHouseOpen(hn); } }
+        function gwRenderHouse() {
+            if (currentView !== 'giftWheel' || GW.tab !== 'house') return;
+            const h = GW.h, d = h.d, fld = 'border border-slate-200 rounded-xl px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-rose-200';
+            let html = '<div class="glass rounded-3xl p-5 max-w-3xl" data-testid="gw-house"><div class="flex items-center justify-between mb-2"><div class="font-bold text-slate-800">🏠 สิทธิ์รายบ้าน / ข้อพิพาท</div><button onclick="gwHHelp()" data-testid="gw-house-helpbtn" class="text-xs font-bold text-rose-600 underline">❓ คำอธิบาย</button></div>' +
+                (h.help ? '<div class="rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 p-3 mb-3 space-y-1.5" data-testid="gw-house-help"><div><b>ใช้เมื่อไหร่:</b> เจ้าของบ้านกับผู้เช่าโต้แย้งว่าใครควรได้หมุน หรือผู้เช่าหมุนไปแล้วแต่เจ้าของควรได้สิทธิ์</div><div><b>ตั้งเป็นผู้รับสิทธิ์:</b> เฉพาะคนนี้ที่หมุนได้ (ไม่ว่าสถานะอะไร) · คนอื่นในบ้านเห็นแค่ผลลัพธ์ · ล้างการกำหนดเมื่อตกลงกันได้</div><div><b>โอนผลให้คนนี้:</b> ผลที่หมุนแล้วและยังไม่รับของ เปลี่ยนเจ้าของผลเป็นคนนี้ — ของรางวัลและสต็อกเท่าเดิม</div><div><b>ยกเลิกผล + ให้คนนี้หมุนใหม่:</b> ลบผลหมุน คืนสต็อก แล้วตั้งคนนี้เป็นผู้รับสิทธิ์ — ได้ผลรางวัลใหม่แบบสุ่ม</div><div>ทุกการกระทำบันทึกใน audit log พร้อมเหตุผล · ผลที่รับของแล้วโอน/ยกเลิกไม่ได้จากหน้านี้</div></div>' : '') +
+                '<div class="flex gap-2"><input id="gw-h-q" data-testid="gw-h-q" maxlength="30" value="' + gwE(h.q) + '" onkeyup="if(event.key===\'Enter\')gwHSearch()" placeholder="บ้านเลขที่ เช่น 99/88" class="flex-1 min-w-0 ' + fld + '"><button onclick="gwHSearch()" data-testid="gw-h-go" class="px-5 rounded-xl bg-slate-800 text-white text-sm font-bold">ดูสิทธิ์</button></div>';
+            if (h.err) html += '<div class="text-sm text-rose-600 mt-2" data-testid="gw-h-err">' + gwE(h.err) + '</div>';
+            if (h.loading) html += '<div class="text-center text-slate-400 py-4">⏳ กำลังโหลด...</div>';
+            else if (d) {
+                html += '<div class="mt-4 flex flex-wrap items-center gap-2" data-testid="gw-h-head"><span class="text-base font-extrabold text-slate-800">บ้าน ' + gwE(d.house_no) + '</span><span class="text-xs font-bold px-2 py-0.5 rounded-full ' + (d.has_owner ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700') + '" data-testid="gw-h-owner">' + (d.has_owner ? '✅ มีเจ้าของลงทะเบียน' : '⚠️ ยังไม่มีเจ้าของลงทะเบียน') + '</span></div>';
+                if (d.designation) html += '<div class="mt-2 rounded-xl bg-violet-50 border border-violet-200 p-3 text-sm text-violet-800 flex items-start gap-2" data-testid="gw-h-des"><div class="flex-1 min-w-0">👑 ผู้รับสิทธิ์ที่นิติฯ กำหนด: <b>' + gwE(d.designation.name) + '</b>' + (d.designation.note ? ' · ' + gwE(d.designation.note) : '') + '</div><button onclick="gwHClear()" data-testid="gw-h-clear" class="px-3 py-1 rounded-lg bg-white border border-violet-200 text-xs font-bold shrink-0">ล้างการกำหนด</button></div>';
+                html += d.spin ? '<div class="mt-2 rounded-xl bg-rose-50 border border-rose-100 p-3 text-sm text-slate-700" data-testid="gw-h-spin">🎡 หมุนแล้ว: <b>' + gwE(d.spin.prize_emoji) + ' ' + gwE(d.spin.prize_name) + '</b> · โดย ' + gwE(d.spin.user_name || '—') + (d.spin.spinner_type ? ' (' + gwE(d.spin.spinner_type) + ')' : '') + ' · ' + (d.spin.status === 'claimed' ? 'รับของแล้ว' : 'รอรับของ') + (d.spin.proxy ? ' <b class="text-amber-700">⚠️ หมุนแทน</b>' : '') + '</div>'
+                    : '<div class="mt-2 text-xs text-slate-400" data-testid="gw-h-nospin">บ้านนี้ยังไม่ได้หมุน</div>';
+                if (!d.members.length) html += '<div class="text-center text-slate-400 py-5" data-testid="gw-h-empty">ไม่พบสมาชิกของบ้านนี้ในทะเบียน</div>';
+                const canAct = d.spin && d.spin.status === 'won';
+                html += d.members.map((m, i) => '<div class="py-3 border-t border-slate-100 mt-1" data-testid="gw-hm-' + i + '"><div class="flex items-center gap-3"><div class="w-10 h-10 shrink-0 rounded-full bg-slate-100 text-slate-500 overflow-hidden flex items-center justify-center text-sm font-bold">' + gwPicHtml(m, '') + '</div>' +
+                    '<div class="min-w-0 flex-1"><div class="text-sm font-bold text-slate-800 truncate">' + gwE(m.name || m.line_name || '—') + '</div><div class="text-xs text-slate-400 truncate">' + gwE(m.living_status || 'ไม่ระบุสถานะ') + (m.line_name ? ' · LINE: ' + gwE(m.line_name) : '') + (m.status_confirmed ? '' : ' · 🔓 ยังไม่ยืนยันสถานะ') + '</div></div>' +
+                    '<div class="flex flex-col items-end gap-0.5 shrink-0">' + (m.is_designated ? '<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-violet-100 text-violet-700" data-testid="gw-hm-des-' + i + '">👑 ผู้รับสิทธิ์</span>' : '') + (m.is_spinner ? '<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-100 text-rose-700">🎡 ผู้หมุน</span>' : '') +
+                    '<span class="text-[10px] font-bold px-2 py-0.5 rounded-full ' + (m.can_spin ? (m.proxy ? 'bg-amber-100 text-amber-700' : 'bg-emerald-100 text-emerald-700') : 'bg-slate-100 text-slate-500') + '" data-testid="gw-hm-can-' + i + '">' + (m.can_spin ? (m.proxy ? 'หมุนแทนได้' : 'หมุนได้') : 'หมุนไม่ได้') + '</span></div></div>' +
+                    '<div class="flex flex-wrap gap-1.5 mt-2 pl-[52px]">' + (!m.is_designated ? '<button onclick="gwHSet(' + i + ')" data-testid="gw-hm-set-' + i + '" class="px-3 py-1.5 rounded-lg bg-violet-50 text-violet-700 text-xs font-bold">👑 ตั้งเป็นผู้รับสิทธิ์</button>' : '') +
+                    (canAct && !m.is_spinner ? '<button onclick="gwHTransfer(' + i + ')" data-testid="gw-hm-transfer-' + i + '" class="px-3 py-1.5 rounded-lg bg-sky-50 text-sky-700 text-xs font-bold">➡️ โอนผลให้คนนี้</button>' : '') +
+                    (canAct ? '<button onclick="gwHReset(' + i + ')" data-testid="gw-hm-reset-' + i + '" class="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-600 text-xs font-bold">♻️ ยกเลิกผล + ให้คนนี้หมุนใหม่</button>' : '') + '</div></div>').join('');
+            }
+            if (h.installed === false) html += '<div class="mt-4 text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-3" data-testid="gw-h-notinstalled">ยังไม่ได้รัน migration_wheel_rights.sql — กำหนดผู้รับสิทธิ์รายบ้านยังใช้ไม่ได้ (กติกาตามสถานะสมาชิกใช้ได้ปกติ)</div>';
+            if (h.rights.length) html += '<div class="mt-4 border-t border-slate-100 pt-3" data-testid="gw-h-rights"><div class="text-xs font-bold text-slate-500 mb-1">บ้านที่กำหนดผู้รับสิทธิ์ไว้ (' + h.rights.length + ')</div>' + h.rights.map((x, i) =>
+                '<button onclick="gwHouseOpen(GW.h.rights[' + i + '].house_no)" data-testid="gw-h-right-' + i + '" class="w-full flex items-center gap-2 py-1.5 text-left border-t border-slate-50 first:border-0"><span class="text-sm font-bold text-slate-700 shrink-0">บ้าน ' + gwE(x.house_no) + '</span><span class="text-xs text-slate-500 truncate flex-1">👑 ' + gwE(x.name || '—') + (x.living_status ? ' (' + gwE(x.living_status) + ')' : '') + '</span>' + (!x.exists ? '<span class="text-[10px] font-bold text-amber-700 shrink-0">⚠️ ไม่พบสมาชิกแล้ว</span>' : x.spun ? '<span class="text-[10px] font-bold text-slate-400 shrink-0">หมุนแล้ว</span>' : '') + '</button>').join('') + '</div>';
+            gwBody(html + '</div>');
+        }
+        function gwHHelp() { GW.h.help = !GW.h.help; gwRenderHouse(); }
+        function gwHSearch() { const e = document.getElementById('gw-h-q'); const q = String((e && e.value) || '').trim(); if (!q) { GW.h.err = 'กรอกบ้านเลขที่'; gwRenderHouse(); return; } gwHouseOpen(q); }
+        async function gwAsk(o) {
+            const r = await Swal.fire({
+                icon: o.icon || 'question', title: o.title, confirmButtonColor: o.color || '#7c3aed', showCancelButton: true, confirmButtonText: o.ok, cancelButtonText: 'ปิด',
+                html: '<div style="text-align:left;font-size:13px;color:#475569">' + o.html + '</div><input id="gw-ask-note" class="swal2-input" style="margin:12px 0 4px;width:100%" maxlength="200" placeholder="เหตุผล/หมายเหตุ (ไม่บังคับ)" data-testid="gw-ask-note">' +
+                    (o.chk ? '<label style="display:flex;gap:8px;align-items:center;font-size:13px;margin-top:6px;text-align:left"><input type="checkbox" id="gw-ask-chk" checked data-testid="gw-ask-chk"> ' + gwE(o.chk) + '</label>' : ''),
+                preConfirm: () => { const n = document.getElementById('gw-ask-note'), c = document.getElementById('gw-ask-chk'); return { note: String((n && n.value) || '').trim().slice(0, 200), chk: !!(c && c.checked) }; }
+            });
+            return r.isConfirmed ? r.value : null;
+        }
+        async function gwHAct(fn) {
+            if (GW.h.busy) return; GW.h.busy = true;
+            try { await fn(); } catch (e) { Swal.fire({ icon: 'error', title: 'ทำรายการไม่สำเร็จ', text: (e && e.message) || '' }); }
+            finally { GW.h.busy = false; }
+        }
+        async function gwHRefresh() { const hn = GW.h.q; GW.loading = false; await gwLoad(true); GW.w.items = []; if (GW.w.items.length === 0 && GW.tab === 'winners') gwWLoad(true); gwRightsLoad(); if (hn) await gwHouseOpen(hn); }
+        async function gwHSet(i) {
+            const d = GW.h.d, m = d && d.members[i]; if (!m) return; const nm = gwE(m.name || m.line_name || 'สมาชิก');
+            const a = await gwAsk({ title: 'ตั้ง ' + String(m.name || m.line_name || 'สมาชิก') + ' เป็นผู้รับสิทธิ์?', ok: 'ตั้งเป็นผู้รับสิทธิ์', html: 'บ้าน ' + gwE(d.house_no) + ': <b>เฉพาะคนนี้</b>ที่หมุนวงล้อได้ (ไม่ว่าสถานะอะไร) · คนอื่นในบ้านจะเห็นแค่ผลลัพธ์' });
+            if (!a) return;
+            await gwHAct(async () => {
+                const r = await gwApi('wheel_admin_rights_set', { method: 'POST', body: JSON.stringify({ house_no: d.house_no, ref: m.ref, note: a.note }) });
+                showToast('ตั้งผู้รับสิทธิ์แล้ว', 'success'); await gwHRefresh();
+                if (r && r.spin_by_other) Swal.fire({ icon: 'info', title: 'บ้านนี้หมุนไปแล้วโดยคนอื่น', text: 'ถ้าต้องการให้ผู้รับสิทธิ์ใหม่ได้ผลแทน ให้ใช้ "โอนผลให้คนนี้" หรือ "ยกเลิกผล + ให้คนนี้หมุนใหม่"' });
+            });
+        }
+        async function gwHClear() {
+            const d = GW.h.d; if (!d) return;
+            const a = await gwAsk({ title: 'ล้างการกำหนดผู้รับสิทธิ์?', ok: 'ล้างการกำหนด', icon: 'warning', color: '#e11d48', html: 'บ้าน ' + gwE(d.house_no) + ' จะกลับไปใช้กติกาตามสถานะสมาชิก' });
+            if (!a) return;
+            await gwHAct(async () => { await gwApi('wheel_admin_rights_set', { method: 'POST', body: JSON.stringify({ house_no: d.house_no, ref: '', note: a.note }) }); showToast('ล้างการกำหนดแล้ว', 'success'); await gwHRefresh(); });
+        }
+        async function gwHTransfer(i) {
+            const d = GW.h.d, m = d && d.members[i], sp = d && d.spin; if (!m || !sp) return;
+            const a = await gwAsk({ title: 'โอนผลหมุนให้ ' + String(m.name || m.line_name || 'สมาชิก') + '?', ok: 'โอนผล', color: '#0284c7', chk: 'ตั้งคนนี้เป็นผู้รับสิทธิ์ของบ้านด้วย', html: 'ผลที่ได้: <b>' + gwE(sp.prize_name) + '</b> (ของรางวัลและสต็อกเท่าเดิม) — เปลี่ยนเจ้าของผลหมุนเป็นคนนี้ และถอดป้ายหมุนแทน' });
+            if (!a) return;
+            await gwHAct(async () => { await gwApi('wheel_admin_transfer', { method: 'POST', body: JSON.stringify({ id: sp.id, ref: m.ref, reason: a.note, designate: a.chk }) }); showToast('โอนผลหมุนแล้ว', 'success'); await gwHRefresh(); });
+        }
+        async function gwHReset(i) {
+            const d = GW.h.d, m = d && d.members[i], sp = d && d.spin; if (!m || !sp) return;
+            const a = await gwAsk({ title: 'ยกเลิกผลและให้ ' + String(m.name || m.line_name || 'สมาชิก') + ' หมุนใหม่?', ok: 'ยกเลิกผล + ตั้งผู้รับสิทธิ์', icon: 'warning', color: '#e11d48', html: 'ผลเดิม <b>' + gwE(sp.prize_name) + '</b> จะถูกลบ (คืนสต็อก) และตั้งคนนี้เป็นผู้รับสิทธิ์ — จะได้ผลรางวัลใหม่แบบสุ่มเมื่อหมุน' });
+            if (!a) return;
+            await gwHAct(async () => { await gwApi('wheel_admin_reset', { method: 'POST', body: JSON.stringify({ id: sp.id, reason: a.note, designate_ref: m.ref }) }); showToast('ยกเลิกผลและตั้งผู้รับสิทธิ์แล้ว', 'success'); await gwHRefresh(); });
         }
         // ───────── 📷 สแกนรับของ ─────────
         function gwRenderScan() {
             const sc = GW.scan, it = sc.item;
             const box = !sc.state ? '' : '<div class="mt-4 rounded-2xl p-4 border-2 ' + (sc.state === 'done' ? 'bg-emerald-50 border-emerald-200' : sc.state === 'preview' ? 'bg-amber-50 border-amber-200' : 'bg-rose-50 border-rose-200') + '" data-testid="gw-scan-result" data-state="' + sc.state + '">' +
+                (it && it.member ? '<div class="flex items-center gap-3 mb-3 pb-3 border-b border-black/5" data-testid="gw-scan-member">' + gwAvatar(it.id, it.member, it.user_name, 52, 'gw-scan-avatar') + '<div class="min-w-0 flex-1"><div class="font-extrabold text-slate-800 truncate" data-testid="gw-scan-mname">' + gwE(it.member.name || it.user_name || '—') + '</div>' + gwLineHtml(it.member, 'gw-scan-line') + '</div><button type="button" onclick="gwMember(' + Number(it.id) + ')" class="text-xs font-bold text-rose-600 underline shrink-0">ข้อมูลสมาชิก</button></div>' : '') +
                 (it && it.prize ? '<div class="flex items-center gap-3">' + gwImgOrEmoji(it.prize.image, it.prize.emoji, 56) + '<div><div class="font-extrabold text-slate-800 text-lg" data-testid="gw-scan-prize">' + gwE(it.prize.name) + '</div><div class="text-sm text-slate-600" data-testid="gw-scan-house">บ้าน ' + gwE(it.house_no) + (it.soi ? ' ซอย ' + gwE(it.soi) : '') + (it.user_name ? ' · ' + gwE(it.user_name) : '') + '</div></div></div>' : '') +
                 '<div class="font-bold mt-2 ' + (sc.state === 'done' ? 'text-emerald-700' : sc.state === 'preview' ? 'text-amber-800' : 'text-rose-700') + '" data-testid="gw-scan-msg">' + gwE(sc.msg) + '</div>' +
                 (sc.state === 'preview' ? '<button onclick="gwScanCall(true)" data-testid="gw-scan-confirm" ' + (sc.loading ? 'disabled' : '') + ' class="w-full mt-3 py-3 rounded-xl bg-emerald-600 text-white font-extrabold disabled:opacity-60">ยืนยันจ่ายของ</button>' : '') +
