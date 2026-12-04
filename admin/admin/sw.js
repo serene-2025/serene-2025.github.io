@@ -1,13 +1,18 @@
-/* Service Worker ของแอปสมาชิก (crm.html) — ทำ 2 อย่างเท่านั้น
- *  1) ทำให้ติดตั้งเป็นแอปบนมือถือได้ (PWA) และถ้าออฟไลน์ให้แสดงหน้า "ไม่มีอินเทอร์เน็ต" แทนหน้าว่าง
- *  2) รับ Web Push (ส่งตรงถึงเครื่องสมาชิก ไม่ผ่าน LINE จึงไม่เสียโควต้า) — ตอนนี้ยังไม่มีการส่งจริง เตรียมไว้ให้ระบบอนาคต
+/* Service Worker ของ PWA 2 ตัวในโฟลเดอร์เดียวกัน: แอปสมาชิก (crm.html) และแอปแอดมิน (keyword5_fixed.html)
+ *  1) ทำให้ติดตั้งเป็นแอปบนมือถือ/คอมได้ (PWA) และถ้าออฟไลน์ให้แสดงหน้า "ไม่มีอินเทอร์เน็ต" (crm.html เก็บสำเนาไว้เปิดตอนเน็ตล่ม · หน้าแอดมิน "ไม่เก็บสำเนา" แสดงแค่หน้าแจ้งเตือน)
+ *  2) รับ Web Push (ส่งตรงถึงเครื่องสมาชิก ไม่ผ่าน LINE จึงไม่เสียโควต้า)
  *
- * ความปลอดภัย: ไฟล์นี้ควบคุมทุกหน้าในโฟลเดอร์เดียวกัน (admin / cctv ฯลฯ) จึงตั้งใจ "ไม่แตะ" request อื่นเลย
- *  → แทรกเฉพาะการเปิดหน้า crm.html (navigate) เท่านั้น · ไม่ cache API/ข้อมูล/รูป/สคริปต์ภายนอก
+ * ความปลอดภัย: ไฟล์นี้ควบคุมทุกหน้าในโฟลเดอร์เดียวกัน (cctv ฯลฯ) จึงตั้งใจ "ไม่แตะหน้าอื่น"
+ *  → แทรกเฉพาะการเปิดหน้า crm.html และ keyword5_fixed.html (navigate) เท่านั้น · ไม่ cache API/ข้อมูล/รูป/สคริปต์ภายนอก
  * อัปเดตไฟล์นี้ = เปลี่ยนเลขเวอร์ชันด้านล่าง (CACHE) */
 'use strict';
-const CACHE = 'serene-pwa-v1';
+const CACHE = 'serene-pwa-v2';
 const SHELL = 'crm.html';
+const ADMIN_SHELLS = ['keyword5_fixed.html'];   // 🛠️ หน้าแอดมิน (PWA แยกอีกตัว) — ไม่ cache เนื้อหา · ออฟไลน์แสดงหน้าแจ้งเตือนเท่านั้น (ถ้าเปลี่ยนชื่อไฟล์ ให้แก้ตรงนี้ + manifest-admin.webmanifest)
+const OFFLINE_ADMIN_HTML = '<!doctype html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
+    '<title>ไม่มีอินเทอร์เน็ต</title><style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;font-family:system-ui,-apple-system,"Sarabun",sans-serif;background:#f5f3ff;color:#334155;text-align:center;padding:24px}' +
+    'b{display:block;font-size:20px;margin-bottom:8px}p{color:#64748b;margin:0 0 20px}button{border:0;border-radius:12px;background:#7e22ce;color:#fff;font-size:16px;padding:12px 28px}</style></head>' +
+    '<body><div><div style="font-size:48px">📡</div><b>ไม่มีสัญญาณอินเทอร์เน็ต</b><p>หน้าแอดมินต้องต่ออินเทอร์เน็ตเพื่อดึงข้อมูลล่าสุด — เชื่อมต่อแล้วลองใหม่</p><button onclick="location.reload()">ลองใหม่</button></div></body></html>';
 const OFFLINE_HTML = '<!doctype html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
     '<title>ไม่มีอินเทอร์เน็ต</title><style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;font-family:system-ui,-apple-system,"Sarabun",sans-serif;background:#F5F7FA;color:#1A2332;text-align:center;padding:24px}' +
     'b{display:block;font-size:20px;margin-bottom:8px}p{color:#64748b;margin:0 0 20px}button{border:0;border-radius:12px;background:#00897B;color:#fff;font-size:16px;padding:12px 28px}</style></head>' +
@@ -28,7 +33,14 @@ self.addEventListener('fetch', (e) => {
     let u; try { u = new URL(req.url); } catch (_) { return; }
     if (u.origin !== self.location.origin) return;
     const file = u.pathname.split('/').pop();
-    if (file !== SHELL) return;                       // หน้าอื่น (admin ฯลฯ) ปล่อยผ่านตามปกติ
+    if (ADMIN_SHELLS.includes(file)) {                // 🛠️ หน้าแอดมิน: เอาจากเน็ตเสมอ · ไม่เก็บสำเนา (ข้อมูลผู้ดูแลต้องสดเสมอ) · เน็ตล่ม → หน้าแจ้งเตือน
+        e.respondWith((async () => {
+            try { return await fetch(req); }
+            catch (_) { return new Response(OFFLINE_ADMIN_HTML, { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } }); }
+        })());
+        return;
+    }
+    if (file !== SHELL) return;                       // หน้าอื่น (cctv ฯลฯ) ปล่อยผ่านตามปกติ
     e.respondWith((async () => {
         try {
             const res = await fetch(req);
