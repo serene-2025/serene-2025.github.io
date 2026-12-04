@@ -9,7 +9,27 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>Super Admin Bot • 2026</title>
     <link id="favicon" rel="icon" href="https://cdn-icons-png.flaticon.com/128/9977/9977388.png">
-    <link id="apple-touch-icon" rel="apple-touch-icon" href="https://cdn-icons-png.flaticon.com/128/9977/9977388.png">
+    <link id="apple-touch-icon" rel="apple-touch-icon" href="admin-apple-touch-icon.png">
+    <!-- 📲 PWA แอดมิน: ติดตั้งเป็นแอป "Serene Admin" ได้ (manifest-admin.webmanifest · admin-icon-*.png · sw.js อยู่โฟลเดอร์เดียวกับไฟล์นี้) — ดู PWA_WEBPUSH.md -->
+    <link rel="manifest" href="manifest-admin.webmanifest">
+    <meta name="theme-color" content="#7e22ce">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="Serene Admin">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <script>
+    (function () {
+        // เก็บปุ่มติดตั้งของ Chrome ไว้ใช้กับการ์ด "ติดตั้งแอปแอดมิน" ในเมนูด้านข้าง (Chrome ยิงอีเวนต์นี้ครั้งเดียวตอนโหลดหน้า)
+        try {
+            window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); window.__pwaPrompt = e; try { window.dispatchEvent(new Event('pwa-prompt')); } catch (_) { } });
+            window.addEventListener('appinstalled', function () { window.__pwaPrompt = null; window.__pwaDone = true; try { window.dispatchEvent(new Event('pwa-installed')); } catch (_) { } });
+            // ไม่ลง Service Worker ในเบราว์เซอร์ของแอป LINE (หน้านี้ทำงานเหมือนเดิมทุกอย่าง) — ลงเฉพาะเบราว์เซอร์ปกติ/แอปที่ติดตั้งแล้ว
+            if (!/\bLine\//i.test(navigator.userAgent || '') && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+                window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function (e) { console.warn('sw register', e && e.message); }); });
+            }
+        } catch (_) { /* PWA เป็นส่วนเสริม ห้ามกระทบหน้าหลัก */ }
+    })();
+    </script>
     <meta name="description" content="LINE Chatbot Admin" />
     <meta name="author" content="iton5" />
     <meta property="og:title" content="LINE Chatbot Admin" />
@@ -440,6 +460,7 @@
                     currentUserRole = userProfile.role;
                     await Promise.all([loadMyPermissions(profile.userId), loadMyFeatures()]);
                     renderMainLayout();
+                    try { pwaAdmInit(); } catch (e) { /* ส่วนเสริม */ }
                     applyMenuPermissions(); // ซ่อนปุ่มเมนูที่ role นี้ไม่มีสิทธิ์ทันทีหลัง render
                     await loadAndApplyNavLayout(); // จัดเรียงเมนูตามที่แอดมินปรับแต่งไว้ (ถ้ามี)
                     applyFeatureMenus();           // ซ่อนเมนูของฟีเจอร์ที่หมู่บ้านนี้ไม่ได้เปิด + หมวดที่ว่างเปล่า
@@ -587,6 +608,9 @@
                                 <span id="global-ai-toggle-knob" class="inline-block h-4 w-4 transform rounded-full bg-white transition-transform translate-x-1 shadow-sm"></span>
                             </button>
                         </div>
+
+                        <!-- 📲 ติดตั้งแอปแอดมิน (วาดโดย pwaAdmPaint — ซ่อนอยู่ถ้าติดตั้งแล้ว/ติดตั้งไม่ได้/กดซ่อน) -->
+                        <div id="pwa-adm-card" data-testid="pwa-adm-card" class="mx-5 mt-3 hidden"></div>
 
                         <div class="mx-5 mt-3 flex gap-2">
                             <button onclick="toggleDarkMode()" class="flex-1 p-2 bg-white/60 rounded-xl border border-white/50 shadow-sm flex items-center justify-center text-slate-600 hover:text-fuchsia-600 transition-colors">
@@ -9923,6 +9947,51 @@ async function updateAllUserProfiles() {
         // 🌟 [ฟังก์ชันใหม่เพิ่มเติมระดับ Enterprise]
         // ==============================================
 
+        // ───────── 📲 PWA แอดมิน: ติดตั้ง "Serene Admin" เป็นแอป (การ์ดในเมนูด้านข้าง) ─────────
+        function pwaAdmDetect() {
+            const ua = navigator.userAgent || '';
+            const inLine = /\bLine\//i.test(ua) || !!(window.liff && liff.isInClient && liff.isInClient());
+            const ios = /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+            const standalone = !!(window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+            const mobile = ios || /Android|Mobi/i.test(ua);
+            let mode = '';
+            if (standalone) mode = 'installed'; else if (window.__pwaDone) mode = 'done'; else if (inLine) mode = 'line'; else if (window.__pwaPrompt) mode = 'prompt'; else if (ios) mode = 'ios'; else if (mobile) mode = 'manual';
+            return { mode, ios, standalone, inLine };
+        }
+        function pwaAdmHidden() { try { return localStorage.getItem('pwa_adm_hide') === '1'; } catch (e) { return false; } }
+        function pwaAdmPaint() {
+            const el = document.getElementById('pwa-adm-card'); if (!el) return;
+            const d = pwaAdmDetect();
+            if (!d.mode || d.mode === 'installed' || (pwaAdmHidden() && d.mode !== 'done')) { el.classList.add('hidden'); el.innerHTML = ''; return; }
+            const btn = 'w-full text-white text-xs font-bold rounded-xl px-3 py-2 active:scale-95 disabled:opacity-60';
+            const grad = 'background:linear-gradient(135deg,#7c3aed,#c026d3)';
+            let body = '';
+            if (d.mode === 'done') body = '<p class="text-xs text-emerald-700 font-bold" data-testid="pwa-adm-done">✅ ติดตั้งแล้ว — เปิดจากไอคอน Serene Admin ได้เลย</p>';
+            else if (d.mode === 'prompt') body = '<p class="text-[11px] text-slate-500 mb-2">เปิดจากไอคอนบนหน้าจอได้เลย ไม่ต้องหาลิงก์ทุกครั้ง</p><button onclick="pwaAdmInstall(this)" data-testid="pwa-adm-install-btn" class="' + btn + '" style="' + grad + '">⬇️ ติดตั้งแอปแอดมิน</button>';
+            else if (d.mode === 'line') body = '<p class="text-[11px] text-slate-500 mb-2" data-testid="pwa-adm-line-msg">เปิดผ่าน browser เพื่อติดตั้ง</p><button onclick="pwaAdmOpenExternal()" data-testid="pwa-adm-external-btn" class="' + btn + '" style="' + grad + '">เปิดผ่าน browser</button>';
+            else if (d.mode === 'ios') body = '<ol class="text-[11px] text-slate-600 space-y-0.5 list-decimal list-inside" data-testid="pwa-adm-ios"><li>แตะปุ่ม <b>แชร์</b> ที่แถบด้านล่างของ Safari</li><li>เลือก <b>เพิ่มไปยังหน้าจอโฮม</b></li><li>กด <b>เพิ่ม</b> ที่มุมขวาบน</li></ol>';
+            else body = '<p class="text-[11px] text-slate-600" data-testid="pwa-adm-manual">แตะเมนู <b>⋮</b> ของเบราว์เซอร์ แล้วเลือก <b>ติดตั้งแอป</b> หรือ <b>เพิ่มลงในหน้าจอหลัก</b></p><p class="text-[10px] text-slate-400 mt-1">ถ้าไม่มีตัวเลือก (เคยติดตั้งแล้วลบออก) ให้ล้างข้อมูลเว็บไซต์ของเบราว์เซอร์แล้วเปิดใหม่</p>';
+            el.innerHTML = '<div class="p-3 bg-white/60 rounded-xl border border-white/50 shadow-sm"><div class="flex items-start justify-between gap-2 mb-1.5"><div class="text-xs font-bold text-slate-700">📲 ติดตั้งแอปแอดมิน</div>' +
+                (d.mode === 'done' ? '' : '<button onclick="pwaAdmHide()" data-testid="pwa-adm-hide" aria-label="ซ่อน" title="ซ่อน" class="text-slate-400 hover:text-slate-600 text-sm leading-none px-1">×</button>') + '</div>' + body + '</div>';
+            el.classList.remove('hidden');
+        }
+        function pwaAdmInit() {
+            pwaAdmPaint();
+            if (window.__pwaAdmBound) return; window.__pwaAdmBound = true;
+            try { window.addEventListener('pwa-prompt', pwaAdmPaint); window.addEventListener('pwa-installed', pwaAdmPaint); } catch (e) { /* ignore */ }
+        }
+        async function pwaAdmInstall(btn) {
+            const p = window.__pwaPrompt; if (!p) { pwaAdmPaint(); return; }
+            if (btn) btn.disabled = true;
+            try { p.prompt(); const r = await p.userChoice; if (r && r.outcome === 'accepted') window.__pwaDone = true; } catch (e) { console.warn('pwaAdmInstall', e); }
+            finally { window.__pwaPrompt = null; pwaAdmPaint(); }
+        }
+        function pwaAdmOpenExternal() {
+            const url = location.origin + location.pathname;
+            try { if (window.liff && liff.openWindow) { liff.openWindow({ url, external: true }); return; } } catch (e) { /* ลอง window.open */ }
+            try { window.open(url, '_blank'); } catch (e) { /* ignore */ }
+        }
+        function pwaAdmHide() { try { localStorage.setItem('pwa_adm_hide', '1'); } catch (e) { /* ignore */ } pwaAdmPaint(); }
         // 1. 🌙 Dark Mode Toggle
         function toggleDarkMode() {
             document.documentElement.classList.toggle('dark');
@@ -13077,14 +13146,14 @@ async function updateAllUserProfiles() {
                 '<div class="mt-6 pt-4 border-t border-slate-100 text-xs text-slate-500 space-y-1" data-testid="cu-s-privacy"><div class="font-bold text-slate-700 text-sm mb-1">ข้อมูลอะไรที่เก็บ / ไม่เก็บ</div>' +
                 '<div>✅ เก็บ: เวลาเปิดแอป · หน้า/เมนูที่เปิด · เวลาที่อยู่แต่ละหน้า · การกระทำสำคัญ (เช่น แลกของ แจ้งซ่อม) · ข้อความ error ของหน้าเว็บ · ประเภทอุปกรณ์ · LINE uid และเลขบ้าน (เพื่อดูรายคน)</div>' +
                 '<div>🚫 ไม่เก็บ: ข้อความที่สมาชิกพิมพ์ · เนื้อหาแชท · รูปภาพ · ชื่อ/รูปโปรไฟล์ LINE · ตำแหน่ง · หน้าของแอดมิน</div>' +
-                '<div>ควรแจ้งสมาชิกในนโยบายความเป็นส่วนตัว/PDPA ของหมู่บ้านว่ามีการเก็บสถิติการใช้งานแอป</div></div></div><div id="cu-wp" class="mt-4 max-w-3xl" data-testid="cu-wp"></div>');
+                '<div>ควรแจ้งสมาชิกในนโยบายความเป็นส่วนตัว/PDPA ของหมู่บ้านว่ามีการเก็บสถิติการใช้งานแอป</div></div></div><div id="cu-wps" class="mt-4 max-w-3xl" data-testid="cu-wps"></div><div id="cu-wp" class="mt-4 max-w-3xl" data-testid="cu-wp"></div>');
             cuWpLoad();
         }
         // ───────── 🔔 Web Push (เก็บเครื่องของสมาชิกที่เปิดรับแจ้งเตือนในแอป) ─────────
         async function cuWpLoad() {
             const el = document.getElementById('cu-wp'); if (!el) return;
             el.innerHTML = '<div class="glass rounded-3xl p-5 text-sm text-slate-400" data-testid="cu-wp-loading">กำลังโหลดข้อมูลแจ้งเตือนในแอป…</div>';
-            try { CU.wp = await gwApi('webpush_admin_overview'); cuWpPaint(); }
+            try { CU.wp = await gwApi('webpush_admin_overview'); cuWpPaint(); cuWpsPaint(); }
             catch (e) { el.innerHTML = '<div class="glass rounded-3xl p-5 text-sm text-rose-600" data-testid="cu-wp-err">โหลดข้อมูลแจ้งเตือนในแอปไม่สำเร็จ: ' + gwE((e && e.message) || '') + '</div>'; }
         }
         function cuWpPaint() {
@@ -13094,7 +13163,7 @@ async function updateAllUserProfiles() {
             const plat = Object.keys(bp).length ? Object.keys(bp).map(k => (PL[k] || k) + ' ' + gwN(bp[k])).join(' · ') : '—';
             el.innerHTML = '<div class="glass rounded-3xl p-5" data-testid="cu-wp-card">' +
                 '<div class="font-bold text-slate-800 mb-1">🔔 แจ้งเตือนในแอป (Web Push)</div>' +
-                '<div class="text-xs text-slate-500 mb-3">เก็บเครื่องของสมาชิกที่กดเปิดรับแจ้งเตือนในแอป เพื่อให้ระบบในอนาคต (เช่น เข้า-ออกหมู่บ้าน) ส่งถึงสมาชิกโดยตรงโดยไม่ผ่าน LINE จึงไม่เสียโควต้าข้อความ · <b>ตอนนี้ยังไม่มีระบบใดส่งแจ้งเตือนหาสมาชิกเอง</b></div>' +
+                '<div class="text-xs text-slate-500 mb-3">เก็บเครื่องของสมาชิกที่กดเปิดรับแจ้งเตือนในแอป เพื่อส่งถึงสมาชิกโดยตรงโดยไม่ผ่าน LINE จึงไม่เสียโควต้าข้อความ · <b>แอดมินพิมพ์ข้อความส่งเองได้ที่กล่องด้านบน</b> (ไม่มีระบบอื่นส่งอัตโนมัติ)</div>' +
                 '<label class="flex items-start gap-2 text-sm font-bold text-slate-700"><input id="cu-wp-enabled" data-testid="cu-wp-enabled" type="checkbox" class="mt-0.5" ' + (d.settings && d.settings.enabled ? 'checked' : '') + '> <span>เปิดให้สมาชิกเปิดรับแจ้งเตือนในแอป (ปิด = สมาชิกไม่เห็นปุ่ม · ส่งไม่ได้ · ข้อมูลที่เก็บไว้ไม่ถูกลบ)</span></label>' +
                 '<div class="flex flex-wrap gap-1.5 mt-3" data-testid="cu-wp-status">' + (d.installed ? chip(true, 'สร้างตารางแล้ว') : chip(false, 'ยังไม่ได้รัน migration_web_push.sql')) + (d.configured ? chip(true, 'ตั้งค่ากุญแจ VAPID แล้ว') : chip(false, 'ยังไม่ได้ตั้งค่ากุญแจ VAPID (สมาชิกจะยังไม่เห็นปุ่ม)')) + (d.sender_ready ? chip(true, 'พร้อมส่งแจ้งเตือน') : chip(false, 'ยังส่งแจ้งเตือนไม่ได้ (ขาด VAPID private key)')) + '</div>' +
                 (d.installed ? '<div class="grid grid-cols-2 md:grid-cols-4 gap-2 mt-3 text-center" data-testid="cu-wp-totals">' + [['เครื่องที่เปิดรับ', gwN(t.devices || 0)], ['สมาชิก', gwN(t.members || 0)], ['เปิดจากแอปที่ติดตั้ง', gwN(t.standalone || 0)], ['ส่งไม่สำเร็จล่าสุด', gwN(t.failing || 0)]].map(([l, v]) => '<div class="rounded-2xl bg-slate-50 p-2"><div class="text-lg font-extrabold text-slate-800">' + v + '</div><div class="text-[11px] text-slate-500">' + l + '</div></div>').join('') + '</div>' +
@@ -13102,6 +13171,106 @@ async function updateAllUserProfiles() {
                 '<div class="text-sm text-rose-600 font-bold mt-3 hidden" id="cu-wp-err" data-testid="cu-wp-err"></div>' +
                 '<div class="mt-4"><button onclick="cuWpSave(this)" data-testid="cu-wp-save" class="px-6 py-2.5 rounded-xl text-white text-sm font-bold disabled:opacity-60" style="background:linear-gradient(135deg,#0ea5e9,#0284c7)">บันทึก</button></div>' +
                 '<div class="mt-4 pt-3 border-t border-slate-100 text-xs text-slate-500 space-y-1" data-testid="cu-wp-privacy"><div>✅ เก็บ: รหัสปลายทางสำหรับส่งแจ้งเตือนของเครื่อง · ชนิดเครื่องแบบสั้น (เช่น Android · Chrome) · LINE uid ของเจ้าของเครื่อง · วันที่สมัคร/ใช้ล่าสุด</div><div>🚫 ไม่เก็บ: ตำแหน่ง · ข้อความ · User-Agent เต็ม · รายชื่อสมาชิกไม่แสดงในหน้านี้ (แสดงเฉพาะจำนวน)</div><div>สมาชิกเปิด/ปิดเองได้ทุกเมื่อที่ CRM → ข้อมูลส่วนตัว · ควรแจ้งในนโยบายความเป็นส่วนตัว/PDPA ของหมู่บ้าน</div></div></div>';
+        }
+        // ───────── 📣 แอดมินพิมพ์ข้อความส่งแจ้งเตือนถึงสมาชิก (Web Push) ─────────
+        const CUS_LINKS = [['crm.html', 'หน้าแรกของแอป'], ['crm.html?tab=rewards', 'รางวัล / คูปอง'], ['crm.html?tab=repairs', 'แจ้งซ่อม'], ['crm.html?tab=complaints', 'ร้องเรียน'], ['crm.html?tab=wheel', 'วงล้อของขวัญ']];
+        const CUS_STATUSES = ['เจ้าของบ้าน', 'เจ้าของร่วม', 'ผู้อาศัย', 'ผู้เช่า'];
+        function cuWpsPaint() {
+            const el = document.getElementById('cu-wps'), d = CU.wp; if (!el || !d) return;
+            const ready = !!(d.settings && d.settings.enabled && d.sender_ready && d.installed);
+            const why = !d.installed ? 'ยังไม่ได้รัน migration_web_push.sql' : !(d.settings && d.settings.enabled) ? 'ระบบแจ้งเตือนในแอปถูกปิดอยู่ (เปิดที่กล่องตั้งค่าด้านล่าง)' : !d.sender_ready ? 'ยังไม่ได้ตั้งค่ากุญแจ VAPID (VAPID_PRIVATE_KEY) ของหมู่บ้าน' : '';
+            if (document.getElementById('cus-form')) { const w = document.getElementById('cus-warn'); if (w) { w.textContent = why ? '⚠️ ส่งไม่ได้: ' + why : ''; w.classList.toggle('hidden', !why); } const b = document.getElementById('cus-send'); if (b) b.disabled = !ready; cuWpsHistory(); return; }
+            const fld = 'rounded-xl border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-sky-200';
+            el.innerHTML = '<div class="glass rounded-3xl p-5" id="cus-form" data-testid="cus-card">' +
+                '<div class="font-bold text-slate-800 mb-1">📣 ส่งข้อความแจ้งเตือนถึงสมาชิก</div>' +
+                '<div class="text-xs text-slate-500 mb-3">พิมพ์ข้อความแล้วส่งตรงถึงเครื่องของสมาชิกที่เปิดรับแจ้งเตือนในแอป · ไม่ผ่าน LINE จึงไม่เสียโควต้า · ถึงเฉพาะคนที่เปิดรับไว้เท่านั้น (คนที่ไม่ได้ติดตั้ง/ไม่เปิดรับจะไม่ได้รับ)</div>' +
+                '<div class="text-sm text-amber-700 bg-amber-50 rounded-xl px-3 py-2 mb-3 ' + (why ? '' : 'hidden') + '" id="cus-warn" data-testid="cus-warn">' + (why ? '⚠️ ส่งไม่ได้: ' + gwE(why) : '') + '</div>' +
+                '<div class="space-y-3">' +
+                '<div><label class="block text-xs font-bold text-slate-600 mb-1">หัวข้อ <span id="cus-tc" class="font-normal text-slate-400">0/80</span></label><input id="cus-title" data-testid="cus-title" maxlength="80" class="w-full ' + fld + '" placeholder="เช่น แจ้งปิดน้ำชั่วคราว" oninput="cuWpsPreview()"></div>' +
+                '<div><label class="block text-xs font-bold text-slate-600 mb-1">ข้อความ <span id="cus-bc" class="font-normal text-slate-400">0/240</span></label><textarea id="cus-body" data-testid="cus-body" maxlength="240" rows="3" class="w-full ' + fld + '" placeholder="เช่น พรุ่งนี้ 09:00–12:00 น. ปิดน้ำเพื่อซ่อมท่อ กรุณาสำรองน้ำไว้ล่วงหน้า" oninput="cuWpsPreview()"></textarea></div>' +
+                '<div><label class="block text-xs font-bold text-slate-600 mb-1">เมื่อสมาชิกแตะแจ้งเตือน ให้เปิดหน้า</label><select id="cus-url" data-testid="cus-url" class="w-full sm:w-72 ' + fld + '">' + CUS_LINKS.map(([u, l]) => '<option value="' + gwE(u) + '">' + gwE(l) + '</option>').join('') + '</select></div>' +
+                '<div><div class="block text-xs font-bold text-slate-600 mb-1">ส่งถึงใคร</div><div class="space-y-2">' +
+                    '<label class="flex items-center gap-2 text-sm text-slate-700"><input type="radio" name="cus-aud" value="all" data-testid="cus-aud-all" checked onchange="cuWpsAud()"> ทุกคนที่เปิดรับแจ้งเตือน</label>' +
+                    '<label class="flex items-center gap-2 text-sm text-slate-700"><input type="radio" name="cus-aud" value="houses" data-testid="cus-aud-houses" onchange="cuWpsAud()"> เฉพาะบ้านเลขที่</label>' +
+                    '<textarea id="cus-houses" data-testid="cus-houses" rows="2" class="hidden w-full ' + fld + '" placeholder="พิมพ์บ้านเลขที่ คั่นด้วยจุลภาคหรือขึ้นบรรทัดใหม่ เช่น 5, 12, 998/42 (ไม่เกิน 60 หลัง)" oninput="cuWpsClearCount()"></textarea>' +
+                    '<label class="flex items-center gap-2 text-sm text-slate-700"><input type="radio" name="cus-aud" value="status" data-testid="cus-aud-status" onchange="cuWpsAud()"> ตามสถานะผู้อยู่อาศัย</label>' +
+                    '<div id="cus-sts" class="hidden flex flex-wrap gap-3 pl-6" data-testid="cus-sts">' + CUS_STATUSES.map((x) => '<label class="flex items-center gap-1.5 text-sm text-slate-700"><input type="checkbox" class="cus-st" value="' + gwE(x) + '" onchange="cuWpsClearCount()"> ' + gwE(x) + '</label>').join('') + '</div>' +
+                '</div></div>' +
+                '<div><div class="text-xs font-bold text-slate-600 mb-1">ตัวอย่างที่สมาชิกจะเห็น</div><div class="rounded-2xl bg-slate-800 text-white p-3 max-w-sm" data-testid="cus-preview"><div class="text-[11px] text-slate-300">Serene · ตอนนี้</div><div class="font-bold text-sm mt-0.5 break-words" id="cus-pt">หัวข้อแจ้งเตือน</div><div class="text-xs text-slate-200 mt-0.5 whitespace-pre-line break-words" id="cus-pb">ข้อความแจ้งเตือน</div></div></div>' +
+                '</div>' +
+                '<div class="text-sm font-bold mt-3 hidden" id="cus-count" data-testid="cus-count"></div>' +
+                '<div class="text-sm text-rose-600 font-bold mt-2 hidden" id="cus-err" data-testid="cus-err"></div>' +
+                '<div class="flex flex-wrap gap-2 mt-4"><button onclick="cuWpsCount(this)" data-testid="cus-count-btn" class="px-4 py-2.5 rounded-xl bg-white border border-slate-300 text-slate-700 text-sm font-bold disabled:opacity-60">👥 ดูจำนวนผู้รับ</button>' +
+                '<button id="cus-send" onclick="cuWpsSend(this)" data-testid="cus-send" ' + (ready ? '' : 'disabled') + ' class="px-6 py-2.5 rounded-xl text-white text-sm font-bold disabled:opacity-50" style="background:linear-gradient(135deg,#10b981,#059669)">📣 ส่งแจ้งเตือน</button></div>' +
+                '<div class="mt-5 pt-3 border-t border-slate-100"><div class="font-bold text-slate-800 text-sm mb-2">ประวัติการส่งล่าสุด</div><div id="cus-hist" data-testid="cus-hist" class="text-sm text-slate-400">กำลังโหลด…</div></div>' +
+                '</div>';
+            cuWpsPreview(); cuWpsHistory();
+        }
+        function cuWpsPreview() {
+            const t = document.getElementById('cus-title'), b = document.getElementById('cus-body'); if (!t || !b) return;
+            const set = (id, v) => { const e = document.getElementById(id); if (e) e.textContent = v; };
+            set('cus-tc', t.value.length + '/80'); set('cus-bc', b.value.length + '/240');
+            set('cus-pt', t.value.trim() || 'หัวข้อแจ้งเตือน'); set('cus-pb', b.value.trim() || 'ข้อความแจ้งเตือน');
+        }
+        function cuWpsAudType() { const r = document.querySelector('input[name="cus-aud"]:checked'); return r ? r.value : 'all'; }
+        function cuWpsAud() { const t = cuWpsAudType(); document.getElementById('cus-houses').classList.toggle('hidden', t !== 'houses'); document.getElementById('cus-sts').classList.toggle('hidden', t !== 'status'); cuWpsClearCount(); }
+        function cuWpsClearCount() { const c = document.getElementById('cus-count'); if (c) { c.textContent = ''; c.classList.add('hidden'); } }
+        function cuWpsAudience() {
+            const t = cuWpsAudType();
+            if (t === 'houses') return { type: 'houses', houses: String((document.getElementById('cus-houses') || {}).value || '') };
+            if (t === 'status') return { type: 'status', statuses: Array.from(document.querySelectorAll('.cus-st:checked')).map((x) => x.value) };
+            return { type: 'all' };
+        }
+        function cuWpsErr(m) { const e = document.getElementById('cus-err'); if (e) { e.textContent = m || ''; e.classList.toggle('hidden', !m); } }
+        function cuWpsAudValid(a) {
+            if (a.type === 'houses' && !a.houses.split(/[\n,;，]+/).some((x) => x.trim())) return 'ใส่บ้านเลขที่อย่างน้อย 1 หลัง';
+            if (a.type === 'status' && !a.statuses.length) return 'เลือกสถานะอย่างน้อย 1 อย่าง';
+            return '';
+        }
+        function cuWpsCountText(r) {
+            let t = '👥 จะส่งถึง <b>' + gwN(r.members) + '</b> คน (' + gwN(r.devices) + ' เครื่อง)';
+            if (r.members_selected > r.members) t += ' · ในกลุ่มที่เลือก ' + gwN(r.members_selected) + ' คน แต่มีเครื่องที่เปิดรับเพียง ' + gwN(r.members);
+            if (r.houses_unmatched && r.houses_unmatched.length) t += '<div class="text-amber-700 font-normal text-xs mt-1">ไม่พบบ้านเลขที่: ' + gwE(r.houses_unmatched.join(', ')) + '</div>';
+            if (r.over_limit) t += '<div class="text-rose-600 font-normal text-xs mt-1">เกิน ' + gwN(r.limit) + ' คนต่อครั้ง — แบ่งส่งเป็นกลุ่มบ้านแทน</div>';
+            return t;
+        }
+        async function cuWpsCount(btn) {
+            cuWpsErr(''); const a = cuWpsAudience(), bad = cuWpsAudValid(a); if (bad) return cuWpsErr(bad);
+            if (btn) btn.disabled = true;
+            try {
+                const r = await gwApi('webpush_admin_audience', { method: 'POST', body: JSON.stringify({ audience: a }) });
+                const c = document.getElementById('cus-count'); c.innerHTML = cuWpsCountText(r); c.className = 'text-sm font-bold mt-3 ' + (r.members ? 'text-emerald-700' : 'text-amber-700');
+            } catch (e) { cuWpsErr((e && e.message) || 'นับผู้รับไม่สำเร็จ'); }
+            finally { if (btn) btn.disabled = false; }
+        }
+        async function cuWpsSend(btn) {
+            cuWpsErr('');
+            const title = String((document.getElementById('cus-title') || {}).value || '').trim(), body = String((document.getElementById('cus-body') || {}).value || '').trim(), url = String((document.getElementById('cus-url') || {}).value || 'crm.html');
+            if (!title) return cuWpsErr('กรอกหัวข้อแจ้งเตือน'); if (!body) return cuWpsErr('กรอกข้อความแจ้งเตือน');
+            const a = cuWpsAudience(), bad = cuWpsAudValid(a); if (bad) return cuWpsErr(bad);
+            if (btn) btn.disabled = true;
+            try {
+                const cnt = await gwApi('webpush_admin_audience', { method: 'POST', body: JSON.stringify({ audience: a }) });
+                const c = document.getElementById('cus-count'); c.innerHTML = cuWpsCountText(cnt); c.className = 'text-sm font-bold mt-3 ' + (cnt.members ? 'text-emerald-700' : 'text-amber-700');
+                if (!cnt.members) { cuWpsErr('ไม่มีสมาชิกในกลุ่มนี้ที่เปิดรับแจ้งเตือน'); return; }
+                if (cnt.over_limit) { cuWpsErr('ผู้รับเกิน ' + gwN(cnt.limit) + ' คนต่อครั้ง — แบ่งส่งเป็นกลุ่มบ้านแทน'); return; }
+                const ask = await Swal.fire({ icon: 'question', title: 'ส่งแจ้งเตือนถึง ' + gwN(cnt.members) + ' คน?', html: '<div style="text-align:left;font-size:14px"><div style="font-weight:700">' + gwE(title) + '</div><div style="white-space:pre-line;margin-top:4px;color:#475569">' + gwE(body) + '</div><div style="margin-top:8px;font-size:12px;color:#94a3b8">ส่งแล้วเรียกคืนไม่ได้ · ถึง ' + gwN(cnt.devices) + ' เครื่อง</div></div>', showCancelButton: true, confirmButtonText: 'ส่งเลย', cancelButtonText: 'ยกเลิก', confirmButtonColor: '#059669' });
+                if (!ask.isConfirmed) return;
+                const r = await gwApi('webpush_admin_send', { method: 'POST', body: JSON.stringify({ title, body, url, audience: a, confirm: true }) });
+                const ok = r.members_reached || 0, fail = r.members_targeted - ok;
+                await Swal.fire({ icon: ok ? 'success' : 'warning', title: ok ? 'ส่งแล้ว' : 'ส่งไม่สำเร็จ', html: '<div style="font-size:14px">ถึง <b>' + gwN(ok) + '</b> จาก ' + gwN(r.members_targeted) + ' คน' + (fail > 0 ? '<div style="color:#b45309;font-size:12px;margin-top:4px">ไม่สำเร็จ ' + gwN(fail) + ' คน (เครื่องปิดอยู่/ลบแอปแล้ว/ผู้ให้บริการปฏิเสธ)</div>' : '') + '</div>', confirmButtonText: 'ตกลง' });
+                if (ok) { document.getElementById('cus-title').value = ''; document.getElementById('cus-body').value = ''; cuWpsPreview(); cuWpsClearCount(); }
+                cuWpsHistory();
+            } catch (e) { cuWpsErr((e && e.message) || 'ส่งไม่สำเร็จ'); }
+            finally { if (btn) btn.disabled = !(CU.wp && CU.wp.settings && CU.wp.settings.enabled && CU.wp.sender_ready && CU.wp.installed); }
+        }
+        async function cuWpsHistory() {
+            const el = document.getElementById('cus-hist'); if (!el) return;
+            try {
+                const d = await gwApi('webpush_admin_history');
+                const items = d.items || [];
+                el.innerHTML = items.length ? items.map((x) => '<div class="py-2 border-b border-slate-50 last:border-0" data-testid="cus-hist-row"><div class="flex items-start justify-between gap-2"><div class="font-bold text-slate-800 text-sm break-words">' + gwE(x.title) + '</div><div class="text-[11px] text-slate-400 shrink-0">' + gwE(gwDT(x.at)) + '</div></div><div class="text-xs text-slate-600 whitespace-pre-line break-words">' + gwE(x.body) + '</div><div class="text-[11px] text-slate-400 mt-0.5">ถึง ' + gwN(x.members_reached) + '/' + gwN(x.members_targeted) + ' คน · ' + gwE(x.audience) + (x.by ? ' · โดย ' + gwE(x.by) : '') + '</div></div>').join('') : '<span class="text-slate-400">ยังไม่เคยส่ง</span>';
+            } catch (e) { el.innerHTML = '<span class="text-rose-600">โหลดประวัติไม่สำเร็จ</span>'; }
         }
         async function cuWpSave(btn) {
             const err = (m) => { const e = document.getElementById('cu-wp-err'); if (e) { e.textContent = m; e.classList.toggle('hidden', !m); } }; err('');
