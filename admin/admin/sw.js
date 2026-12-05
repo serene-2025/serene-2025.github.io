@@ -68,7 +68,11 @@ self.addEventListener('push', (e) => {
         tag: d.tag ? String(d.tag).slice(0, 60) : undefined,
         data: { url: d.url ? String(d.url).slice(0, 300) : '' },
     };
-    e.waitUntil(self.registration.showNotification(title, opts));
+    // 📬 แจ้งหน้าที่เปิดอยู่ให้รีเฟรช "แถบข้อความแจ้งเตือน" ทันที (ถ้ามี) — ล้มเหลวก็ไม่กระทบการแสดงแจ้งเตือน
+    const tellPages = self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+        .then((cs) => { cs.forEach((c) => { try { c.postMessage({ type: 'wp-push' }); } catch (_) { /* ignore */ } }); })
+        .catch(() => {});
+    e.waitUntil(Promise.all([self.registration.showNotification(title, opts), tellPages]));
 });
 self.addEventListener('notificationclick', (e) => {
     e.notification.close();
