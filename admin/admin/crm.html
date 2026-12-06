@@ -11516,6 +11516,7 @@ ${tl ? `<table class="tl"><tr><th>#</th><th>เวลา</th><th>ผู้ดำ
                         const res = await fetch(`${EDGE_FUNCTION_URL}/api/crm/push_config?userId=${encodeURIComponent(uid)}`, { headers: this.lineAuthHeaders() });
                         const d = await res.json().catch(() => ({}));
                         if (!res.ok || !d.ok) throw new Error(d.error || 'load');
+                        this.wpReport(supported);
                         const cfgOk = !!(d.enabled && d.configured && d.installed);
                         let sub = null;
                         if (supported && !needInstall) { try { const reg = await navigator.serviceWorker.getRegistration(); sub = reg ? await reg.pushManager.getSubscription() : null; } catch (e) { sub = null; } }
@@ -11526,6 +11527,18 @@ ${tl ? `<table class="tl"><tr><th>#</th><th>เวลา</th><th>ผู้ดำ
                         // 🔔 อนุญาตแจ้งเตือนไว้แล้วแต่เครื่องนี้ยังไม่ได้สมัคร (เช่น ติดตั้งแอปใหม่ / ล้างข้อมูลเว็บ) → สมัครให้เองโดยไม่ต้องถามซ้ำ (ครั้งเดียวต่อการเปิดหน้า)
                         if (!sub && this.wp.show && this.wp.supported && !this.wp.needInstall && this.wp.key && Notification.permission === 'granted' && !this._wpAuto && !this.wpOptedOut()) { this._wpAuto = true; this.wpEnable(); }
                     } catch (e) { this.wp.show = false; }
+                },
+                // 📋 แจ้งระบบว่าเครื่องนี้เปิดแอปแบบไหน + สิทธิ์แจ้งเตือนเป็นอย่างไร (ให้แอดมินเห็นรายชื่อว่าใครเปิดรับ/ยังไม่เปิดรับ) — ไม่ส่ง endpoint · ส่งซ้ำเฉพาะเมื่อสถานะเปลี่ยนหรือเกิน 30 นาที · ล้มเหลวเงียบๆ
+                wpReport(supported) {
+                    try {
+                        const env = this.pwa.inLine ? 'line' : this.pwa.standalone ? 'standalone' : this.pwa.ios ? 'ios_browser' : 'browser';
+                        const perm = supported ? Notification.permission : 'unsupported';
+                        const sig = env + '|' + perm; let last = null;
+                        try { last = JSON.parse(sessionStorage.getItem('wp_rep') || 'null'); } catch (e) { last = null; }
+                        if (last && last.sig === sig && Date.now() - last.t < 1800000) return;
+                        try { sessionStorage.setItem('wp_rep', JSON.stringify({ sig, t: Date.now() })); } catch (e) { /* ignore */ }
+                        this.wpPost('push_report', { env, perm }).catch(() => { try { sessionStorage.removeItem('wp_rep'); } catch (e) { /* ignore */ } });
+                    } catch (e) { /* ส่วนเสริม ห้ามกระทบหน้าหลัก */ }
                 },
                 async wpEnable() {
                     if (this.wp.busy) return;
