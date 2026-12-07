@@ -6564,6 +6564,15 @@
         const EDGE_FUNCTION_URL = appCfg('EDGE_FUNCTION_URL', 'https://zmdywddraaeegzkvpwsw.supabase.co/functions/v1/line-webhook');
         const TENANT_KEY = appCfg('TENANT_KEY', ''); // 🏢 SaaS: ใส่ slug ของ tenant ที่ได้จากแอดมินแพลตฟอร์ม (เว้นว่าง = หมู่บ้านเดิม)
 
+        // 🔗 เครื่องที่เชื่อมต่อแล้ว (Device Session): เปิดผ่าน browser/แอปที่ติดตั้งได้โดยไม่ต้องล็อกอิน LINE ใหม่
+        //    สมาชิกกด "เปิดผ่าน browser" ในแอป LINE → ได้ลิงก์ ?ht=รหัสครั้งเดียว → หน้านี้แลกเป็นโทเค็นเครื่อง (90 วัน) เก็บใน localStorage
+        const DS_KEY = 'wp_ds';
+        function dsGet() { try { const o = JSON.parse(localStorage.getItem(DS_KEY) || 'null'); if (o && o.t && o.exp > Date.now()) return o; } catch (e) { /* ใช้ไม่ได้ก็ถือว่าไม่มี */ } return null; }
+        function dsSet(o) { try { localStorage.setItem(DS_KEY, JSON.stringify(o)); } catch (e) { /* ignore */ } }
+        function dsClear() { try { localStorage.removeItem(DS_KEY); } catch (e) { /* ignore */ } }
+        function dsLiffToken() { try { return (window.liff && liff.getAccessToken && liff.getAccessToken()) || ''; } catch (e) { return ''; } }
+        function dsToken() { const t = dsLiffToken(); if (t) return t; const d = dsGet(); return d ? d.t : ''; }   // LINE token ก่อน · ไม่มีค่อยใช้โทเค็นเครื่อง
+
         // 🔒 แนบ LINE access token ให้ทุก request ไป Edge Function อัตโนมัติ — server ใช้พิสูจน์ว่า userId ที่ส่งมา
         // คือคนที่เปิดหน้านี้จริง (ไม่ต้องแก้ fetch ทีละจุด) ถ้ามี header อยู่แล้วจะไม่ทับ
         (function () {
@@ -6574,7 +6583,7 @@
                     if (u.indexOf(EDGE_FUNCTION_URL) === 0) {
                         const add = {};
                         if (TENANT_KEY) add['x-tenant'] = TENANT_KEY;
-                        const t = (window.liff && liff.getAccessToken) ? liff.getAccessToken() : '';
+                        const t = dsToken();
                         if (t) add['x-line-token'] = t;
                         if (Object.keys(add).length && (typeof input === 'string' || !input.headers)) {
                             init = init || {};
@@ -6785,7 +6794,8 @@ ${tl ? `<table class="tl"><tr><th>#</th><th>เวลา</th><th>ผู้ดำ
                     // ─── Car Management ───
                     myCars: [], carHouseNumber: null, carLoading: false,
                     // 🚪 รถผู้มาติดต่อ (ผ่านวันเดียว)
-                    pwa: { mode: '', show: false, busy: false, ios: false, standalone: false, inLine: false },   // 📲 ติดตั้งแอป (PWA)
+                    pwa: { mode: '', show: false, busy: false, opening: false, ios: false, standalone: false, inLine: false },   // 📲 ติดตั้งแอป (PWA)
+                    ds: { on: false, note: '' },   // 🔗 เครื่องที่เชื่อมต่อแล้ว (on = ใช้โทเค็นเครื่องแทนการล็อกอิน LINE)
                     wpGate: { skip: false, failed: false },   // 🔔 หน้าต่างขออนุญาตแจ้งเตือน (skip = ข้ามในรอบนี้ · failed = สมัครไม่สำเร็จ → ให้ข้ามได้)
                     wpGateSkippable: false,   // true = ให้กด "ข้ามไปก่อน" ได้เสมอ (ค่าเริ่มต้น false = บังคับจนกว่าจะอนุญาต · ถูกบล็อก/สมัครไม่สำเร็จจะข้ามได้เสมอ)
                     inbox: { items: [], loaded: false, expand: false },   // 📬 แถบข้อความแจ้งเตือนใต้บัตรสมาชิก
@@ -7499,11 +7509,26 @@ ${tl ? `<table class="tl"><tr><th>#</th><th>เวลา</th><th>ผู้ดำ
                     // เพราะ LINE app cache manifest.json เสียหาย → preload พร้อม cache:reload (เริ่มไปแล้วด้านบน รอแค่ให้เสร็จก่อน init)
                     await manifestP;
 
+                    // 🔗 มาจากลิงก์ "เปิดผ่าน browser" (?ht=รหัสครั้งเดียว) → แลกเป็นโทเค็นเครื่อง แล้วล้างรหัสออกจาก URL ทันที
+                    try {
+                        const hu = new URL(window.location.href), ht = hu.searchParams.get('ht');
+                        if (ht) {
+                            hu.searchParams.delete('ht'); history.replaceState({}, '', hu.pathname + (hu.search || '') + hu.hash);
+                            try { window.__crmDeepLinkParams.delete('ht'); } catch (_) { /* ignore */ }
+                            const rr = await fetch(`${EDGE_FUNCTION_URL}/api/crm/session_handoff_redeem`, { method: 'POST', headers: Object.assign({ 'Content-Type': 'application/json' }, TENANT_KEY ? { 'x-tenant': TENANT_KEY } : {}), body: JSON.stringify({ code: ht }) });
+                            const rd = await rr.json().catch(() => ({}));
+                            if (rr.ok && rd.ok && rd.token) dsSet({ t: rd.token, uid: rd.userId, exp: new Date(rd.expires_at).getTime() });
+                            else this.ds.note = rd.error || 'ลิงก์เชื่อมต่อหมดอายุ — เข้าสู่ระบบด้วย LINE ตามปกติ';
+                        }
+                    } catch (e) { console.warn('handoff redeem', e); }
+                    // มีโทเค็นเครื่อง + ไม่ได้เปิดในแอป LINE → ไม่เด้งไปหน้าล็อกอิน LINE (ใช้โทเค็นเครื่องแทน)
+                    this.ds.on = !!dsGet() && !/\bLine\//i.test(navigator.userAgent || '');
+
                     // Retry up to 2 times — handle transient cache issues
                     let initErr = null;
                     for (let attempt = 1; attempt <= 2; attempt++) {
                         try {
-                            await liff.init({ liffId: LIFF_ID, withLoginOnExternalBrowser: true });
+                            await liff.init({ liffId: LIFF_ID, withLoginOnExternalBrowser: !this.ds.on });
                             initErr = null;
                             break;
                         } catch (e) {
@@ -7524,7 +7549,8 @@ ${tl ? `<table class="tl"><tr><th>#</th><th>เวลา</th><th>ผู้ดำ
                     cleanStaleAuthParams();
 
                     await liff.ready;
-                    if (!liff.isLoggedIn()) {
+                    if (this.ds.on && liff.isLoggedIn()) this.ds.on = false;   // ล็อกอิน LINE อยู่แล้ว → ใช้ LINE ตามปกติ ไม่ต้องใช้โทเค็นเครื่อง
+                    if (!liff.isLoggedIn() && !this.ds.on) {
                         if (this.maint) { this.maint.needLogin = true; this.loading = false; return; }   // 🚧 ปิดปรับปรุงอยู่: ไม่พาผู้ใช้ทั่วไปไปหน้า login (มีปุ่มสำหรับแอดมิน)
                         // ใช้ URL ที่ clean แล้วเป็น redirect target
                         const cleanUrl = new URL(window.location.href);
@@ -7570,7 +7596,19 @@ ${tl ? `<table class="tl"><tr><th>#</th><th>เวลา</th><th>ผู้ดำ
                 // ⚡ เรียก "พร้อมกัน" ทีเดียว: ด่านลงทะเบียน + เมนูตามบทบาท + tiers/news/rewards (เดิมต่อกันทีละขั้น — ช้าตอนเปิดหน้า)
                 //    ทั้งหมดอ่านอย่างเดียว ไม่มีผลข้างเคียงถ้าด่านพาไปหน้าลงทะเบียน · syncUser/handleLogin ยังรอผ่านด่านก่อนเหมือนเดิม
                 let _gp = null;
-                try { _gp = await liff.getProfile(); } catch (e) { console.warn('regGate skipped', e); }
+                if (this.ds.on) {
+                    // 🔗 เครื่องที่เชื่อมต่อแล้ว: ขอโปรไฟล์จากเซิร์ฟเวอร์แทน liff.getProfile() · โทเค็นใช้ไม่ได้ (หมดอายุ/ถูกเพิกถอน) → ล้างแล้วเข้าสู่ระบบ LINE ตามปกติ
+                    const dp = await this.dsProfile();
+                    if (dp === 'invalid') {
+                        dsClear(); this.ds.on = false;
+                        const cu = new URL(window.location.href); ['ht'].forEach(k => cu.searchParams.delete(k));
+                        try { liff.login({ redirectUri: cu.toString() }); } catch (e) { console.warn('ds relogin', e); }
+                        return;
+                    }
+                    _gp = dp && dp !== 'error' ? dp : null;
+                } else {
+                    try { _gp = await liff.getProfile(); } catch (e) { console.warn('regGate skipped', e); }
+                }
                 if (_gp) this.userProfile = _gp;
                 if (this.maint) {   // 🚧 ปิดปรับปรุงอยู่ + เปิดให้แอดมินเข้า: ผ่านเฉพาะแอดมินที่ server ยืนยันตัวตนแล้ว
                     const _st = await this.mtFetch();
@@ -7623,6 +7661,7 @@ ${tl ? `<table class="tl"><tr><th>#</th><th>เวลา</th><th>ผู้ดำ
                 this.trackCrmVisit();
                 try { this.actStart(); } catch (e) { console.warn('actStart skipped', e); }   // 📈 มอนิเตอร์การใช้งาน
                 try { this.wpGate.skip = sessionStorage.getItem('wp_gate_skip') === '1'; } catch (e) { /* ใช้ไม่ได้ก็ข้าม */ }
+                try { if (this.ds.note) { Swal.fire({ toast: true, position: 'top', icon: 'info', title: this.ds.note, showConfirmButton: false, timer: 4000 }); this.ds.note = ''; } } catch (e) { /* ส่วนเสริม */ }
                 try { this.pwaInit(); this.wpLoad(); this.loadInbox(true); } catch (e) { /* ส่วนเสริม */ }   // 📲/🔔 การ์ดติดตั้ง · หน้าต่างขออนุญาตแจ้งเตือน · 📬 แถบข้อความ
                 try { setTimeout(() => this.wpBoot(), 4000); } catch (e) { /* ส่วนเสริม */ }   // 🔔 ยืนยันเครื่องที่เปิดรับแจ้งเตือนไว้ (วันละครั้ง · เงียบ)
                 this.chatBindVisibility();
@@ -10091,9 +10130,19 @@ ${tl ? `<table class="tl"><tr><th>#</th><th>เวลา</th><th>ผู้ดำ
 
                 logout() {
                     Swal.fire({
-                        title: 'ออกจากระบบ?', showCancelButton: true,
-                        confirmButtonText: 'ใช่', cancelButtonText: 'ไม่', confirmButtonColor: '#f43f5e'
-                    }).then(r => { if (r.isConfirmed) { liff.logout(); window.location.reload(); } });
+                        title: 'ออกจากระบบ?', showCancelButton: true, showDenyButton: true,
+                        confirmButtonText: 'ออกจากระบบเครื่องนี้', denyButtonText: 'ออกจากทุกเครื่อง', cancelButtonText: 'ไม่', confirmButtonColor: '#f43f5e', denyButtonColor: '#64748b',
+                        text: 'ทุกเครื่อง = ยกเลิกการเชื่อมต่อ browser/แอปที่ติดตั้งทั้งหมดของบัญชีนี้'
+                    }).then(async r => {
+                        if (!r.isConfirmed && !r.isDenied) return;
+                        try {   // 🔗 เพิกถอนโทเค็นเครื่อง (เครื่องนี้ หรือทุกเครื่อง) ก่อนล้างข้อมูลในเครื่อง
+                            const uid = this.userProfile && this.userProfile.userId;
+                            if (uid && (dsGet() || r.isDenied)) await fetch(`${EDGE_FUNCTION_URL}/api/crm/session_revoke`, { method: 'POST', headers: this.lineAuthHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ userId: uid, all: !!r.isDenied }) });
+                        } catch (e) { console.warn('session_revoke', e); }
+                        dsClear();
+                        try { if (liff.isLoggedIn()) liff.logout(); } catch (e) { /* ไม่ได้ล็อกอิน LINE (โหมดเครื่องที่เชื่อมต่อ) */ }
+                        window.location.reload();
+                    });
                 },
 
                 // ════════════════════════════════════════════════════════════
@@ -11552,10 +11601,33 @@ ${tl ? `<table class="tl"><tr><th>#</th><th>เวลา</th><th>ผู้ดำ
                         }
                     }
                 },
-                pwaOpenExternal() {
-                    const url = location.origin + location.pathname;
+                // 🔗 เปิดผ่าน browser: ขอ "รหัสเชื่อมต่อครั้งเดียว" จากเซิร์ฟเวอร์ (ยืนยันด้วย LINE ที่ล็อกอินอยู่ในแอป) แนบไปกับลิงก์
+                //    → browser/แอปที่ติดตั้งเข้าได้เลย ไม่ต้องใส่อีเมล/รหัสผ่าน LINE · ขอรหัสไม่ได้ (ยังไม่รัน migration/เครือข่าย) → เปิดแบบเดิม
+                async pwaOpenExternal() {
+                    if (this.pwa.opening) return;
+                    this.pwa.opening = true;
+                    let url = location.origin + location.pathname;
+                    try {
+                        const uid = this.userProfile && this.userProfile.userId;
+                        if (uid && dsLiffToken()) {
+                            const r = await fetch(`${EDGE_FUNCTION_URL}/api/crm/session_handoff_create`, { method: 'POST', headers: this.lineAuthHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ userId: uid }) });
+                            const d = await r.json().catch(() => ({}));
+                            if (r.ok && d.ok && d.code) url += '?ht=' + encodeURIComponent(d.code);
+                        }
+                    } catch (e) { console.warn('handoff create', e); }
+                    finally { this.pwa.opening = false; }
                     try { if (window.liff && liff.openWindow) { liff.openWindow({ url, external: true }); return; } } catch (e) { /* ลอง window.open */ }
                     try { window.open(url, '_blank'); } catch (e) { /* ignore */ }
+                },
+                // 🔗 โปรไฟล์ของเครื่องที่เชื่อมต่อแล้ว → {userId, displayName, pictureUrl} | 'invalid' (โทเค็นใช้ไม่ได้) | 'error' (เครือข่ายขัดข้อง — คงโทเค็นไว้)
+                async dsProfile() {
+                    try {
+                        const r = await fetch(`${EDGE_FUNCTION_URL}/api/crm/session_profile`, { headers: this.lineAuthHeaders() });
+                        if (r.status === 401 || r.status === 403 || r.status === 404) return 'invalid';
+                        const d = await r.json().catch(() => ({}));
+                        if (!r.ok || !d.ok || !d.profile) return 'error';
+                        return d.profile;
+                    } catch (e) { return 'error'; }
                 },
                 // ───── 🔔 Web Push: สมาชิกกดเปิดรับเองเท่านั้น (ส่งได้เฉพาะเครื่องที่เปิดรับไว้ — แอดมินพิมพ์ข้อความส่งเองได้ที่หน้าแอดมิน และมีปุ่มทดสอบของสมาชิก) ─────
                 wpKeyBytes(b64) { const p = (b64 + '='.repeat((4 - (b64.length % 4)) % 4)).replace(/-/g, '+').replace(/_/g, '/'); const s = atob(p); const a = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) a[i] = s.charCodeAt(i); return a; },
@@ -11741,8 +11813,7 @@ ${tl ? `<table class="tl"><tr><th>#</th><th>เวลา</th><th>ผู้ดำ
                 },
                 pwaStandaloneNow() { try { return !!(window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true; } catch (e) { return false; } },
                 lineAuthHeaders(extra) {
-                    let t = '';
-                    try { t = (window.liff && liff.getAccessToken && liff.getAccessToken()) || ''; } catch (e) { t = ''; }
+                    const t = dsToken();
                     return Object.assign({}, extra || {}, t ? { 'x-line-token': t } : {}, TENANT_KEY ? { 'x-tenant': TENANT_KEY } : {});
                 },
                 slotFull(value) {
