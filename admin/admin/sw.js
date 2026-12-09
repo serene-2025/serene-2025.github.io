@@ -4,9 +4,10 @@
  *
  * ความปลอดภัย: ไฟล์นี้ควบคุมทุกหน้าในโฟลเดอร์เดียวกัน (cctv ฯลฯ) จึงตั้งใจ "ไม่แตะหน้าอื่น"
  *  → แทรกเฉพาะการเปิดหน้า crm.html และ keyword5_fixed.html (navigate) เท่านั้น · ไม่ cache API/ข้อมูล/รูป/สคริปต์ภายนอก
- * อัปเดตไฟล์นี้ = เปลี่ยนเลขเวอร์ชันด้านล่าง (CACHE) */
+ * อัปเดตไฟล์นี้ = เปลี่ยนเลขเวอร์ชันด้านล่าง (CACHE)
+ *  แจ้งสมาชิกว่ามีเวอร์ชันใหม่ → ดู version.json + APP_UPDATE.md (ตัวตรวจอยู่ใน crm.html) */
 'use strict';
-const CACHE = 'serene-pwa-v2';
+const CACHE = 'serene-pwa-v3';
 const SHELL = 'crm.html';
 const ADMIN_SHELLS = ['keyword5_fixed.html'];   // 🛠️ หน้าแอดมิน (PWA แยกอีกตัว) — ไม่ cache เนื้อหา · ออฟไลน์แสดงหน้าแจ้งเตือนเท่านั้น (ถ้าเปลี่ยนชื่อไฟล์ ให้แก้ตรงนี้ + manifest-admin.webmanifest)
 const OFFLINE_ADMIN_HTML = '<!doctype html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
@@ -43,7 +44,8 @@ self.addEventListener('fetch', (e) => {
     if (file !== SHELL) return;                       // หน้าอื่น (cctv ฯลฯ) ปล่อยผ่านตามปกติ
     e.respondWith((async () => {
         try {
-            const res = await fetch(req);
+            // no-cache = ถามเซิร์ฟเวอร์ทุกครั้งว่าไฟล์เปลี่ยนไหม (ไม่ใช้สำเนาแคชของเบราว์เซอร์ที่อาจค้างเป็นสิบนาที) → กด "อัปเดตเดี๋ยวนี้" แล้วได้เวอร์ชันล่าสุดจริง
+            let res; try { res = await fetch(req.url, { cache: 'no-cache', credentials: 'same-origin', redirect: 'follow' }); } catch (_) { res = await fetch(req); }
             if (res && res.ok && res.type === 'basic') {
                 try { const c = await caches.open(CACHE); await c.put(new Request(u.origin + u.pathname), res.clone()); } catch (_) { /* ignore */ }
             }
