@@ -30,6 +30,131 @@
         } catch (_) { /* PWA เป็นส่วนเสริม ห้ามกระทบหน้าหลัก */ }
     })();
     </script>
+    <script>
+    /* 🔔 แจ้งอัปเดตเวอร์ชันใหม่ (สำหรับแอปที่ติดตั้ง/เปิดค้างไว้) — ดู APP_UPDATE.md
+       ทุกครั้งที่ปล่อยโค้ดใหม่: แก้ "build" ใน version.json (และ APP_BUILD ด้านล่างให้ตรงกัน) + เขียน notes ว่ามีอะไรใหม่
+       สมาชิกที่เปิดแอปค้างไว้จะเห็นปุ่มกระพริบด้านบน → แตะดูรายการใหม่ → กด "อัปเดตเดี๋ยวนี้" */
+    (function () {
+        var APP_BUILD = '2026-12-09.3';
+        var SEEN_KEY = 'app_build_seen';
+        var FIRST_MS = Number(window.__APP_UPDATE_FIRST_MS) >= 0 ? Number(window.__APP_UPDATE_FIRST_MS) : 6000;
+        var EVERY_MS = Number(window.__APP_UPDATE_EVERY_MS) > 0 ? Number(window.__APP_UPDATE_EVERY_MS) : 10 * 60 * 1000;
+        var MIN_GAP = Number(window.__APP_UPDATE_GAP_MS) >= 0 ? Number(window.__APP_UPDATE_GAP_MS) : 60 * 1000;
+        var st = { build: APP_BUILD, found: null, shown: false, last: 0, busy: false, hadCtl: false };
+        window.__appUpdate = st;
+        // ลิงก์ที่เพิ่งรีโหลดเพื่ออัปเดต (มี _v=) → เก็บรุ่นที่ไปรับมาแล้ว และลบพารามิเตอร์ออกจากแถบที่อยู่
+        try {
+            var u0 = new URL(location.href), v0 = u0.searchParams.get('_v');
+            if (v0) { try { localStorage.setItem(SEEN_KEY, v0); } catch (_) { } u0.searchParams.delete('_v'); history.replaceState(history.state, '', u0.pathname + u0.search + u0.hash); }
+        } catch (_) { }
+        function seen() { try { return localStorage.getItem(SEEN_KEY) || ''; } catch (_) { return ''; } }
+        // เทียบเลขรุ่นแบบ 2026-12-09.3 (เรียงตามวันที่แล้วตามลำดับ) : >0 = a ใหม่กว่า b
+        function cmp(a, b) {
+            var pa = String(a || '').split(/[.\-]/).map(Number), pb = String(b || '').split(/[.\-]/).map(Number);
+            for (var i = 0; i < Math.max(pa.length, pb.length); i++) { var x = pa[i] || 0, y = pb[i] || 0; if (x !== y) return x > y ? 1 : -1; }
+            return 0;
+        }
+        function esc(t) { return String(t == null ? '' : t).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+        function css() {
+            if (document.getElementById('au-css')) return;
+            var s = document.createElement('style'); s.id = 'au-css';
+            s.textContent = '' +
+                '.au-pill{position:fixed;top:calc(env(safe-area-inset-top,0px) + 8px);left:50%;transform:translateX(-50%);z-index:10000;display:flex;align-items:center;gap:8px;max-width:calc(100vw - 24px);padding:9px 16px 9px 12px;border:0;border-radius:999px;background:linear-gradient(135deg,#ea580c,#c2410c);color:#fff;font:700 13.5px/1.2 system-ui,-apple-system,"Sarabun","Noto Sans Thai",sans-serif;box-shadow:0 6px 18px -4px rgba(194,65,12,.7);cursor:pointer;-webkit-tap-highlight-color:transparent;animation:auPulse 1.5s ease-in-out infinite}' +
+                '.au-pill:focus-visible{outline:3px solid #fff;outline-offset:2px}' +
+                '.au-dot{width:10px;height:10px;border-radius:50%;background:#fff;flex:none;animation:auDot 1.5s ease-in-out infinite}' +
+                '.au-pill span.au-t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+                '@keyframes auPulse{0%,100%{box-shadow:0 6px 18px -4px rgba(194,65,12,.7),0 0 0 0 rgba(234,88,12,.55);opacity:1}50%{box-shadow:0 6px 18px -4px rgba(194,65,12,.7),0 0 0 10px rgba(234,88,12,0);opacity:.78}}' +
+                '@keyframes auDot{0%,100%{transform:scale(1)}50%{transform:scale(.55)}}' +
+                '@media (prefers-reduced-motion:reduce){.au-pill,.au-dot{animation:none}}' +
+                '.au-ov{position:fixed;inset:0;z-index:10001;background:rgba(15,23,42,.55);display:flex;align-items:flex-end;justify-content:center}' +
+                '.au-sheet{background:#fff;color:#0f172a;width:100%;max-width:440px;border-radius:24px 24px 0 0;padding:20px 20px calc(env(safe-area-inset-bottom,0px) + 18px);max-height:86vh;overflow-y:auto;font-family:system-ui,-apple-system,"Sarabun","Noto Sans Thai",sans-serif;box-shadow:0 -10px 40px rgba(0,0,0,.25)}' +
+                '@media (min-width:520px){.au-ov{align-items:center}.au-sheet{border-radius:24px}}' +
+                '.au-h{font-size:19px;font-weight:800;margin:0}.au-m{font-size:12px;color:#64748b;margin-top:2px}' +
+                '.au-ul{margin:14px 0 4px;padding:0;list-style:none;display:grid;gap:8px}.au-ul li{display:flex;gap:9px;font-size:14px;line-height:1.5}.au-ul li:before{content:"✨";flex:none}' +
+                '.au-b{display:block;width:100%;border:0;border-radius:14px;padding:13px 16px;font:800 15px system-ui,-apple-system,"Sarabun",sans-serif;cursor:pointer}' +
+                '.au-b.p{background:linear-gradient(135deg,#ea580c,#c2410c);color:#fff;margin-top:16px}.au-b.g{background:#f1f5f9;color:#475569;margin-top:8px}.au-b:disabled{opacity:.6}' +
+                '.au-b:focus-visible{outline:3px solid #0f172a;outline-offset:2px}';
+            document.head.appendChild(s);
+        }
+        function pill() {
+            if (document.getElementById('au-pill')) return;
+            css();
+            var b = document.createElement('button'); b.type = 'button'; b.id = 'au-pill'; b.className = 'au-pill'; b.setAttribute('data-testid', 'update-pill');
+            b.setAttribute('aria-label', 'มีอัปเดตใหม่ แตะเพื่อดูรายละเอียดและอัปเดต');
+            b.innerHTML = '<i class="au-dot"></i><span class="au-t">มีอัปเดตใหม่ — แตะเพื่ออัปเดต</span>';
+            b.addEventListener('click', openSheet);
+            (document.body || document.documentElement).appendChild(b);
+        }
+        function closeSheet() { var o = document.getElementById('au-ov'); if (o) o.remove(); var p = document.getElementById('au-pill'); if (p) { try { p.focus(); } catch (_) { } } }
+        function openSheet() {
+            if (document.getElementById('au-ov')) return;
+            css();
+            var f = st.found || {}, notes = Array.isArray(f.notes) ? f.notes.filter(Boolean).slice(0, 12) : [];
+            var o = document.createElement('div'); o.id = 'au-ov'; o.className = 'au-ov'; o.setAttribute('data-testid', 'update-sheet');
+            o.innerHTML = '<div class="au-sheet" role="dialog" aria-modal="true" aria-labelledby="au-h">' +
+                '<h2 class="au-h" id="au-h">' + esc(f.title || 'มีเวอร์ชันใหม่พร้อมใช้งาน') + '</h2>' +
+                '<div class="au-m">เวอร์ชัน ' + esc(f.build || '') + (f.released ? ' · ' + esc(f.released) : '') + '</div>' +
+                (notes.length ? '<ul class="au-ul" data-testid="update-notes">' + notes.map(function (n) { return '<li>' + esc(n) + '</li>'; }).join('') + '</ul>' : '<p style="font-size:14px;color:#475569;margin:12px 0 0">มีการปรับปรุงระบบให้ใช้งานดีขึ้น กดอัปเดตเพื่อรับเวอร์ชันล่าสุด</p>') +
+                '<button type="button" class="au-b p" id="au-go" data-testid="update-now">อัปเดตเดี๋ยวนี้</button>' +
+                '<button type="button" class="au-b g" id="au-later" data-testid="update-later">ไว้ทีหลัง</button></div>';
+            o.addEventListener('click', function (e) { if (e.target === o) closeSheet(); });
+            o.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeSheet(); });
+            (document.body || document.documentElement).appendChild(o);
+            document.getElementById('au-later').addEventListener('click', closeSheet);
+            document.getElementById('au-go').addEventListener('click', apply);
+            try { document.getElementById('au-go').focus(); } catch (_) { }
+        }
+        // อัปเดต: จำเลขรุ่นที่ไปรับ → ให้ Service Worker ตรวจไฟล์ใหม่ → โหลดหน้าใหม่ด้วยลิงก์ที่ไม่ติดแคช
+        async function apply() {
+            if (st.busy) return; st.busy = true;
+            var b = document.getElementById('au-go'); if (b) { b.disabled = true; b.textContent = 'กำลังอัปเดต...'; }
+            var target = (st.found && st.found.build) || APP_BUILD;
+            try { var reg = navigator.serviceWorker && await navigator.serviceWorker.getRegistration(); if (reg) await Promise.race([reg.update(), new Promise(function (r) { setTimeout(r, 2500); })]); } catch (_) { }
+            try {
+                var u = new URL(location.href); u.searchParams.set('_v', target);
+                st.lastNav = u.href;
+                if (window.__APP_UPDATE_NO_NAV) return;   // โหมดทดสอบ
+                location.replace(u.href);
+            } catch (_) { try { location.reload(); } catch (_2) { } }
+        }
+        function show(info) { st.found = info; if (st.shown) return; st.shown = true; pill(); }
+        async function check(force) {
+            var now = Date.now();
+            if (st.shown && !force) return;
+            if (!force && now - st.last < MIN_GAP) return;
+            st.last = now;
+            try {
+                var res = await fetch(new URL('version.json', document.baseURI).href + '?_=' + now, { cache: 'no-store', credentials: 'same-origin' });
+                if (!res.ok) return;
+                var j = await res.json();
+                if (!j || typeof j.build !== 'string' || !j.build) return;
+                if (cmp(j.build, APP_BUILD) > 0 && cmp(j.build, seen()) > 0) show(j);
+            } catch (_) { /* ออฟไลน์/ไม่มีไฟล์ → ไม่แจ้งอะไร */ }
+        }
+        st.check = check; st.open = openSheet; st.cmp = cmp;
+        // Service Worker เปลี่ยน → ตรวจรุ่นทันที (ไม่ต้องรอรอบถัดไป)
+        function swChanged() { check(true); }   // sw.js เปลี่ยน = มีการปล่อยโค้ด → ตรวจ version.json ทันที (เลขรุ่นใน version.json เป็นตัวตัดสิน)
+        st.swChanged = swChanged;
+        try {
+            if ('serviceWorker' in navigator) {
+                st.hadCtl = !!navigator.serviceWorker.controller;
+                navigator.serviceWorker.addEventListener('controllerchange', function () { if (st.hadCtl) swChanged(); });
+                navigator.serviceWorker.getRegistration().then(function (reg) {
+                    if (!reg) return;
+                    reg.addEventListener('updatefound', function () { if (st.hadCtl || reg.active) { var w = reg.installing; if (w) w.addEventListener('statechange', function () { if (w.state === 'installed' && navigator.serviceWorker.controller) swChanged(); }); } });
+                }).catch(function () { });
+            }
+        } catch (_) { }
+        function sched() {
+            setTimeout(function () { check(false); }, FIRST_MS);
+            setInterval(function () { if (!document.hidden) { try { navigator.serviceWorker && navigator.serviceWorker.getRegistration().then(function (r) { if (r) r.update().catch(function () { }); }); } catch (_) { } check(false); } }, EVERY_MS);
+            document.addEventListener('visibilitychange', function () { if (!document.hidden) check(false); });
+            window.addEventListener('focus', function () { check(false); });
+            window.addEventListener('online', function () { check(true); });
+        }
+        if (document.readyState === 'complete') sched(); else window.addEventListener('load', sched);
+    })();
+    </script>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
     <script src="https://static.line-scdn.net/liff/edge/versions/2.31.2/sdk.js"></script>
