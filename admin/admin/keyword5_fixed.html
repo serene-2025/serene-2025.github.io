@@ -6161,6 +6161,10 @@ async function updateAllUserProfiles() {
                         <button onclick="openAliasManager()" class="bg-purple-600 hover:bg-purple-700 text-white px-6 py-3 rounded-2xl flex items-center justify-center gap-2 transition-all shadow-lg shadow-purple-200 font-bold text-sm active:scale-95 group whitespace-nowrap">
                             <i data-lucide="git-fork" class="w-5 h-5 group-hover:rotate-12 transition-transform"></i> จัดการ Aliases
                         </button>
+                        <button onclick="rmOpenMaintenance()" id="rm-maint-btn" data-testid="rm-maint-btn" class="bg-rose-600 hover:bg-rose-700 text-white px-6 py-3 rounded-2xl flex items-center justify-center gap-2 transition-all shadow-lg shadow-rose-200 font-bold text-sm active:scale-95 whitespace-nowrap relative">
+                            <i data-lucide="construction" class="w-5 h-5"></i> โหมดเมนูปิดปรับปรุง
+                            <span id="rm-maint-dot" style="display:none" class="absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full bg-amber-400 ring-2 ring-white animate-pulse"></span>
+                        </button>
                         <button onclick="openRichMenuProManager()" class="bg-slate-800 hover:bg-slate-900 text-white px-6 py-3 rounded-2xl flex items-center justify-center gap-2 transition-all shadow-lg shadow-slate-300 font-bold text-sm active:scale-95 group whitespace-nowrap" title="เปิดระบบจัดการ Rich Menu ขั้นสูง (richmenumanager.html)">
                             <i data-lucide="layout-dashboard" class="w-5 h-5"></i> Pro Manager
                         </button>
@@ -6268,6 +6272,7 @@ async function updateAllUserProfiles() {
             </div>`;
             document.getElementById('content-area').innerHTML = html;
             lucide.createIcons();
+            try { if (window.rmMaintBadge) window.rmMaintBadge(); } catch (_) { }   // 🚧 ป้ายเตือนถ้ายังปิดปรับปรุง Rich Menu ค้างอยู่
             autoCheckRichMenus();   // เทียบกับ LINE เบื้องหลัง ถ้าไม่ตรงจะซิงก์ให้เอง
         }
 
@@ -27434,6 +27439,142 @@ async function runBackfill() {
         } catch (e) { S.err = e.message; S.view = 'error'; S.cur = 1; }
         render();
         return S;
+    };
+
+    // ═════════════════════════════════════════════════════════════════
+    // 🚧 โหมดเมนูปิดปรับปรุง: จดเมนูเดิมของสมาชิกทุกคน → ย้ายทุกคนไปเมนูปิดปรับปรุง → กด "คืนเมนูเดิม" กลับไปเมนูที่เคยใช้
+    //   (ทำเป็นก้อน ๆ — ปิดหน้าต่างกลางทางได้ แล้วเปิดใหม่เพื่อทำต่อ · ใช้ API maint_* ของ /api/admin/richmenus)
+    // ═════════════════════════════════════════════════════════════════
+    window.rmMaintBadge = async function() {
+        try {
+            const btn = document.getElementById('rm-maint-btn'); if (!btn) return;
+            const r = await rmApi({ action: 'maint_status' });
+            const dot = document.getElementById('rm-maint-dot'); if (!dot) return;
+            const open = r.ok && r.data.open;
+            dot.style.display = open ? 'inline-block' : 'none';
+            btn.dataset.state = open ? open.status : 'idle';
+        } catch (_) { /* ป้ายเตือนเป็นส่วนเสริม */ }
+    };
+    window.rmOpenMaintenance = async function() {
+        const S = { view: 'loading', st: null, snap: null, menus: [], menuId: '', label: '', total: 0, items: 0, unknown: 0, hist: [], err: '', msg: '',
+            p: { phase: '', pos: 0, total: 0, linked: 0, failed: 0, restored: 0, unlinked: 0, skipped: 0, missing: 0, notSnap: 0, defaultState: '' }, busy: false };
+        const fmt = (iso) => { if (!iso) return ''; try { return new Date(iso).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short' }); } catch (_) { return iso || ''; } };
+        const nameOf = (id) => { const m = S.menus.find(x => x.rich_menu_id === id); return m ? (m.name || '(ไม่มีชื่อ)') : (id ? String(id).slice(-10) : '—'); };
+        const bar = () => { const pct = S.p.total ? Math.min(100, Math.round(S.p.pos / S.p.total * 100)) : 0; return `<div class="mt-2"><div class="h-2 rounded-full bg-slate-100 overflow-hidden"><div class="h-2 bg-indigo-500 transition-all" style="width:${pct}%"></div></div><div class="text-[11px] text-slate-500 mt-1">${esc(S.p.phase)} · ${Math.min(S.p.pos, S.p.total)}/${S.p.total} คน</div></div>`; };
+        const btn = (id, label, cls) => `<button type="button" id="${id}" class="px-5 py-2 text-sm font-bold rounded-xl ${cls}">${label}</button>`;
+        const box = (cls, html) => `<div class="mt-3 text-sm rounded-xl px-3 py-2 border ${cls}">${html}</div>`;
+        function render() {
+            document.getElementById('modal-title').innerText = '🚧 โหมดเมนูปิดปรับปรุง';
+            let body = '', actions = '';
+            const s = S.snap;
+            if (S.view === 'loading') body = '<div class="text-center text-slate-400 py-6 text-sm"><span class="rm-spin">◜</span> กำลังตรวจสถานะ...</div>';
+            else if (S.view === 'idle') {
+                body = `<div class="text-sm text-slate-600 leading-relaxed">ก่อนปรับปรุงระบบ: ระบบจะ <b>จดเมนูที่สมาชิกแต่ละคนใช้อยู่</b> แล้วย้ายทุกคนไปเมนูปิดปรับปรุง — เสร็จงานกด <b>"คืนเมนูเดิม"</b> ทุกคนจะกลับไปใช้เมนูเดิมของตัวเอง (ทั้งเมนูตามระดับ/เมนูสมาชิก/เมนูก่อนลงทะเบียน)</div>
+                    <label class="block text-xs font-bold text-slate-500 mt-3 mb-1">เมนูปิดปรับปรุง</label>
+                    <select id="rm-mt-menu" class="w-full rounded-xl border border-slate-200 p-2.5 text-sm"><option value="">— เลือกเมนูปิดปรับปรุง —</option>${S.menus.map(r => `<option value="${esc(r.rich_menu_id)}" ${r.rich_menu_id === S.menuId ? 'selected' : ''}>${esc(r.name || '(ไม่มีชื่อ)')} · ${esc(String(r.rich_menu_id).slice(-8))}</option>`).join('')}</select>
+                    <label class="block text-xs font-bold text-slate-500 mt-3 mb-1">หมายเหตุ (ไม่บังคับ)</label>
+                    <input id="rm-mt-label" maxlength="80" value="${esc(S.label)}" placeholder="เช่น อัปเดตระบบ 15 ธ.ค." class="w-full rounded-xl border border-slate-200 p-2.5 text-sm">
+                    <div class="text-[12px] text-slate-500 mt-3">ผู้ใช้ที่จะถูกย้าย: <b data-testid="rm-mt-count">${S.total}</b> คน (ไม่นับคนที่เลิกติดตามแล้ว)</div>`;
+                if (S.hist[0] && ['restored', 'cancelled'].includes(S.hist[0].status)) body += `<div class="text-[11px] text-slate-400 mt-2">รอบล่าสุด: ${S.hist[0].status === 'restored' ? 'คืนเมนูเดิมแล้ว' : 'ยกเลิก'} ${esc(fmt(S.hist[0].restored_at))}${S.hist[0].label ? ' · ' + esc(S.hist[0].label) : ''}</div>`;
+                actions = btn('rm-mt-close', 'ปิด', 'text-slate-600 bg-slate-100') + btn('rm-mt-start', 'จดเมนูเดิม + สลับเป็นเมนูปิดปรับปรุง', 'text-white bg-rose-600');
+            } else if (S.view === 'confirm') {
+                body = box('bg-rose-50 border-rose-200 text-rose-800', `จะย้ายสมาชิก <b>${S.total}</b> คน ไปเมนู <b>${esc(nameOf(S.menuId))}</b><br><span class="text-[12px]">ระบบจดเมนูเดิมของทุกคนก่อน (ยังไม่เปลี่ยนอะไรจนกว่าจะจดครบ) และคืนได้ทุกเมื่อ</span>`);
+                actions = btn('rm-mt-back', 'กลับ', 'text-slate-600 bg-slate-100') + btn('rm-mt-go', 'ยืนยัน เริ่มเลย', 'text-white bg-rose-600');
+            } else if (S.view === 'running') {
+                body = `<div class="text-sm text-slate-700 font-bold">${esc(S.msg)}</div>${bar()}<div class="mt-3 text-[11px] text-slate-400">อย่าปิดหน้าต่างนี้จนกว่าจะเสร็จ — ถ้าปิดกลางคัน เปิดหน้านี้ใหม่เพื่อทำต่อได้</div>`;
+            } else if (S.view === 'error') {
+                body = box('bg-rose-50 border-rose-200 text-rose-700', esc(S.err)) + (s ? `<div class="text-[11px] text-slate-400 mt-2">รอบที่ค้างอยู่ — ไม่มีอะไรหายไป เปิดหน้านี้ใหม่เพื่อทำต่อหรือคืนเมนูเดิมได้</div>` : '');
+                actions = btn('rm-mt-close', 'ปิด', 'text-slate-600 bg-slate-100') + btn('rm-mt-reload', 'ตรวจสถานะใหม่', 'text-white bg-indigo-600');
+            } else if (S.view === 'open') {
+                const st = s.status;
+                const lbl = { capturing: ['จดเมนูเดิมยังไม่เสร็จ', 'amber'], switching: ['จดเมนูเสร็จแล้ว แต่ยังสลับไม่ครบ', 'amber'], active: ['🚧 ปิดปรับปรุงอยู่', 'rose'], restoring: ['กำลังคืนเมนู (ยังไม่ครบ)', 'amber'] }[st] || [st, 'slate'];
+                body = box(({ rose: 'bg-rose-50 border-rose-200 text-rose-800', amber: 'bg-amber-50 border-amber-200 text-amber-800', slate: 'bg-slate-50 border-slate-200 text-slate-800' })[lbl[1]], `<b data-testid="rm-mt-state">${lbl[0]}</b><br><span class="text-[12px]">เมนูปิดปรับปรุง: ${esc(nameOf(s.maint_menu_id))} · เริ่ม ${esc(fmt(s.created_at))}${s.label ? ' · ' + esc(s.label) : ''}<br>จดเมนูเดิมไว้แล้ว <b>${S.items}</b>/${s.total_users} คน${S.unknown ? ` · <span class="text-rose-600">ถามไม่สำเร็จ ${S.unknown}</span>` : ''}</span>`);
+                if (S.msg) body += box('bg-emerald-50 border-emerald-200 text-emerald-800', S.msg);
+                if (st === 'capturing') { body += '<div class="text-[12px] text-slate-500 mt-2">ยังไม่ได้เปลี่ยนเมนูของใคร — จดต่อให้ครบแล้วค่อยสลับ หรือยกเลิกได้</div>'; actions = btn('rm-mt-cancel', 'ยกเลิกรอบนี้', 'text-slate-600 bg-slate-100') + btn('rm-mt-cap', 'จดเมนูต่อ + สลับ', 'text-white bg-rose-600'); }
+                else if (st === 'switching') { actions = btn('rm-mt-restore', 'คืนเมนูเดิม', 'text-slate-700 bg-emerald-100') + btn('rm-mt-sw', 'สลับต่อ', 'text-white bg-rose-600'); }
+                else if (st === 'active') { body += '<div class="text-[12px] text-slate-500 mt-2">ปรับปรุงระบบเสร็จแล้ว กด "คืนเมนูเดิม" — เฉพาะคนที่ยังใช้เมนูปิดปรับปรุงอยู่จะกลับไปเมนูเดิม (คนที่ระบบเปลี่ยนเมนูให้ระหว่างนั้นจะไม่ถูกทับ)</div>'; actions = btn('rm-mt-close', 'ปิด', 'text-slate-600 bg-slate-100') + btn('rm-mt-sw', 'ย้ำเมนูปิดปรับปรุงอีกครั้ง', 'text-rose-700 bg-rose-50') + btn('rm-mt-restore', '↩ คืนเมนูเดิม', 'text-white bg-emerald-600'); }
+                else if (st === 'restoring') actions = btn('rm-mt-restore', 'คืนเมนูเดิมต่อ', 'text-white bg-emerald-600');
+            } else if (S.view === 'restored') {
+                const p = S.p, ok = !p.failed;
+                body = box(ok ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-amber-50 border-amber-200 text-amber-800', `<b data-testid="rm-mt-result">${ok ? '✅ คืนเมนูเดิมเรียบร้อย' : '⚠️ คืนเมนูยังไม่ครบ'}</b><br><span class="text-[12px]">คืนเมนูเดิม ${p.restored} คน · กลับไปใช้เมนูเริ่มต้น ${p.unlinked} คน · ข้าม ${p.skipped} คน (เปลี่ยนเมนูไปเองแล้ว)${p.missing ? ` · เมนูเดิมถูกลบ ${p.missing} คน (ใช้เมนูเริ่มต้นแทน)` : ''}${p.failed ? ` · <b>พลาด ${p.failed} คน</b> — กดคืนซ้ำได้` : ''}<br>เมนูเริ่มต้น: ${({ restored: 'กลับเป็นเมนูเดิมแล้ว', cleared: 'ยกเลิกเมนูปิดปรับปรุงแล้ว', unchanged: 'ไม่เปลี่ยน (มีคนตั้งใหม่ไว้แล้ว)', failed: 'ตั้งกลับไม่สำเร็จ' })[p.defaultState] || '—'}</span>`);
+                actions = ok ? btn('rm-mt-close', 'เสร็จสิ้น', 'text-white bg-indigo-600') : btn('rm-mt-close', 'ปิด', 'text-slate-600 bg-slate-100') + btn('rm-mt-restore', 'คืนซ้ำ', 'text-white bg-emerald-600');
+            }
+            document.getElementById('modal-content').innerHTML = `<div>${body}${actions ? `<div class="flex gap-2 justify-end mt-4 flex-wrap">${actions}</div>` : ''}</div>`;
+            const on = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = fn; };
+            on('rm-mt-close', () => { closeModal(); window.rmMaintBadge && window.rmMaintBadge(); });
+            on('rm-mt-reload', () => load());
+            on('rm-mt-back', () => { S.view = 'idle'; render(); });
+            on('rm-mt-start', () => {
+                const sel = document.getElementById('rm-mt-menu'); S.menuId = sel ? sel.value : ''; S.label = (document.getElementById('rm-mt-label') || {}).value || '';
+                if (!S.menuId) { toast('ยังไม่ได้เลือกเมนูปิดปรับปรุง', 'warning'); return; }
+                S.view = 'confirm'; render();
+            });
+            on('rm-mt-go', () => doStart());
+            on('rm-mt-cap', () => doCapture(0).then(ok => ok && doSwitch()));
+            on('rm-mt-sw', () => doSwitch());
+            on('rm-mt-restore', () => doRestore());
+            on('rm-mt-cancel', async () => { const r = await rmApi({ action: 'maint_cancel', snapshotId: S.snap.id }); if (!r.ok) { S.err = r.data.error || 'ยกเลิกไม่สำเร็จ'; S.view = 'error'; render(); return; } toast('ยกเลิกรอบนี้แล้ว', 'success'); await load(); });
+        }
+        const fail = (msg) => { S.err = msg; S.view = 'error'; render(); return false; };
+        async function doStart() {
+            S.view = 'running'; S.msg = 'เริ่มรอบปิดปรับปรุง...'; S.p = { ...S.p, phase: 'เตรียม', pos: 0, total: S.total }; render();
+            const r = await rmApi({ action: 'maint_start', maintId: S.menuId, label: S.label });
+            if (!r.ok) return fail(r.data.error || 'เริ่มไม่สำเร็จ');
+            S.snap = r.data.snapshot; S.total = r.data.total;
+            if (await doCapture(0)) await doSwitch();
+        }
+        async function doCapture(from) {
+            S.view = 'running'; S.msg = 'ขั้นที่ 1/2 · จดเมนูเดิมของสมาชิกแต่ละคน (ยังไม่เปลี่ยนอะไร)'; S.p = { ...S.p, phase: 'จดเมนูเดิม', pos: 0, total: S.snap.total_users || S.total }; render();
+            let off = from, d;
+            do {
+                const r = await rmApi({ action: 'maint_capture', snapshotId: S.snap.id, offset: off, limit: 100 });
+                if (!r.ok) return fail(r.data.error || 'จดเมนูไม่สำเร็จ');
+                d = r.data; off = d.next; S.p.pos = off == null ? S.p.total : off; render();
+            } while (off != null);
+            let tries = 0;
+            while (!d.ready && tries++ < 3) {   // ถามไม่สำเร็จบางคน → จดซ้ำเฉพาะที่พลาด (ไม่สลับจนกว่าจะรู้เมนูเดิมครบ)
+                const r = await rmApi({ action: 'maint_capture', snapshotId: S.snap.id, retry: true, limit: 100 });
+                if (!r.ok) return fail(r.data.error || 'จดซ้ำไม่สำเร็จ'); d = r.data;
+            }
+            if (!d.ready) return fail('ถามเมนูเดิมจาก LINE ไม่สำเร็จ ' + d.remaining + ' คน — ยังไม่ได้เปลี่ยนเมนูของใคร ลองใหม่อีกครั้งในอีกสักครู่');
+            return true;
+        }
+        async function doSwitch() {
+            S.view = 'running'; S.msg = 'ขั้นที่ 2/2 · ย้ายทุกคนไปเมนูปิดปรับปรุง'; S.p = { ...S.p, phase: 'ย้ายไปเมนูปิดปรับปรุง', pos: 0, total: S.snap.total_users || S.total, linked: 0, failed: 0 }; render();
+            let off = 0, d;
+            do {
+                const r = await rmApi({ action: 'maint_switch', snapshotId: S.snap.id, offset: off, limit: 500 });
+                if (!r.ok) return fail(r.data.error || 'สลับไม่สำเร็จ');
+                d = r.data; S.p.linked += d.linked || 0; S.p.failed += d.failed || 0; off = d.next; S.p.pos = off == null ? S.p.total : off; render();
+            } while (off != null);
+            await load(S.p.failed ? `สลับเสร็จ แต่ผูกเมนูไม่สำเร็จ ${S.p.failed} คน — กด "ย้ำเมนูปิดปรับปรุงอีกครั้ง"` : '✅ สลับเรียบร้อย — ทุกคนใช้เมนูปิดปรับปรุงแล้ว ปรับปรุงระบบได้เลย');
+            window.rmMaintBadge && window.rmMaintBadge();
+            return true;
+        }
+        async function doRestore() {
+            S.view = 'running'; S.msg = 'กำลังคืนเมนูเดิมให้สมาชิก'; S.p = { phase: 'คืนเมนูเดิม', pos: 0, total: S.snap.total_users || S.total, linked: 0, failed: 0, restored: 0, unlinked: 0, skipped: 0, missing: 0, notSnap: 0, defaultState: '' }; render();
+            let off = 0, d;
+            do {
+                const r = await rmApi({ action: 'maint_restore', snapshotId: S.snap.id, offset: off, limit: 200, failedSoFar: S.p.failed });
+                if (!r.ok) return fail(r.data.error || 'คืนเมนูไม่สำเร็จ');
+                d = r.data; const p = S.p;
+                p.restored += d.restored || 0; p.unlinked += d.unlinked || 0; p.skipped += d.skipped || 0; p.failed += d.failed || 0; p.missing += d.missingMenu || 0; p.notSnap += d.notSnapshotted || 0;
+                off = d.next; p.pos = off == null ? p.total : off; if (d.defaultState) p.defaultState = d.defaultState; render();
+            } while (off != null);
+            S.view = 'restored'; render(); window.rmMaintBadge && window.rmMaintBadge();
+            try { if (typeof syncRichMenus === 'function') syncRichMenus({ silent: true }); } catch (_) { }
+        }
+        async function load(msg) {
+            S.view = 'loading'; S.msg = msg || ''; render();
+            const r = await rmApi({ action: 'maint_status' });
+            if (!r.ok) return fail(r.data.error || 'ตรวจสถานะไม่ได้');
+            S.snap = r.data.open; S.items = r.data.items || 0; S.unknown = r.data.unknown || 0; S.hist = r.data.history || []; S.total = r.data.userCount || 0;
+            if (!S.menus.length) { try { const { data } = await supabaseClient.from('rich_menus').select('rich_menu_id,name').order('created_at', { ascending: false }); S.menus = data || []; } catch (_) { } }
+            S.view = S.snap ? 'open' : 'idle'; render();
+        }
+        await rmWaitClosed();
+        render(); openModal();
+        await load();
     };
 
     // ═════════════════════════════════════════════════════════════════
