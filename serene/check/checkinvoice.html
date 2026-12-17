@@ -2,6 +2,9 @@
 <html lang="th">
 <head>
     <meta charset="UTF-8">
+<script src="config.js" charset="utf-8"></script>
+<script src="config-core.js" charset="utf-8"></script>
+<script>if(!window.appCfg){window.appCfg=function(k,d){return d};window.appCfgIn=function(k,s,d){return d};}</script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>ระบบตรวจสอบค่าส่วนกลาง | หมู่บ้าน โกลเด้นแลนด์ ซีรีน</title>
     
@@ -24,6 +27,22 @@
 
     <!-- Canvas Confetti -->
     <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>
+
+    <!-- LINE LIFF SDK — ใช้ตรวจว่าใครเปิดเข้ามา จะได้รู้ว่าเป็นของบ้านไหนอัตโนมัติ -->
+    <script charset="utf-8" src="https://static.line-scdn.net/liff/edge/versions/2.31.2/sdk.js"></script>
+    <script>window.liff||document.write('<script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"><\/script>')</script>
+<script>
+/* ─── LIFF Mini App: ใช้ LIFF ID เดียวเปิดได้ทุกหน้า (https://liff.line.me/<ID>/<หน้า>.html) ───
+   ตั้งค่าที่ system_settings 'liff_mini_app_id' — ถ้ายังไม่ตั้งจะใช้ LIFF ID เดิมของแต่ละหน้า (ย้ายทีละหน้าได้) */
+function pickLiffId(rows, legacyKey) {
+    var m = {}; (rows || []).forEach(function (r) { m[r.key] = r.value; });
+    function ok(v) {
+        if (typeof v === 'string') { try { var j = JSON.parse(v); if (typeof j === 'string') v = j; } catch (e) {} }
+        v = v == null ? '' : String(v).trim(); return v && v.indexOf('YOUR_') !== 0 ? v : '';
+    }
+    return ok(m.liff_mini_app_id) || ok(m[legacyKey]) || '';
+}
+</script>
 
     <!-- Import Map for React & Icons -->
     <script type="importmap">
@@ -79,12 +98,47 @@
         } from 'lucide-react';
 
         // --- Configuration --
-        const SUPABASE_URL = 'https://zmdywddraaeegzkvpwsw.supabase.co';
-        const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InptZHl3ZGRyYWFlZWd6a3Zwd3N3Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQxMzM5NTQsImV4cCI6MjA5OTcwOTk1NH0.xD1MIAH7IGSg6oGDbf11MxgbzHlH4LDkIXSq08Xx0XU';
-        const TELEGRAM_TOKEN = '8426666047:AAGwEIpSokzz9nqAoMqEZFyvB3TT4sE_yhI'; 
-        const TELEGRAM_CHAT_ID = '7585120244';
+        const SUPABASE_URL = appCfg('SUPABASE_URL', 'https://zmdywddraaeegzkvpwsw.supabase.co');
+        const SUPABASE_ANON_KEY = appCfg('SUPABASE_KEY', 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InptZHl3ZGRyYWFlZWd6a3Zwd3N3Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQxMzM5NTQsImV4cCI6MjA5OTcwOTk1NH0.xD1MIAH7IGSg6oGDbf11MxgbzHlH4LDkIXSq08Xx0XU');
 
         // --- Helpers ---
+        // --- 📜 ชื่อเจ้าของ: ใช้ "ทะเบียนโฉนด (land_registry)" เป็นต้นทาง · ไม่มีในทะเบียน/อ่านไม่ได้ → ใช้ชื่อเดิมใน house_payments ---
+        const hnKeyOf = (v) => String(v ?? '').replace(/\s+/g, '').toLowerCase().replace(/\d+/g, (d) => d.replace(/^0+(?=\d)/, ''));
+        const hnVariantsOf = (v) => {
+            const s0 = String(v ?? '').trim(); if (!s0) return [];
+            const parts = s0.split(/(\d+)/), runs = parts.filter((_, i) => i % 2 === 1).length;
+            if (!runs || runs > 4) return [s0];
+            let acc = [''];
+            parts.forEach((p, i) => { const opts = i % 2 === 1 ? (() => { const z = p.replace(/^0+(?=\d)/, ''); return [z, '0' + z, '00' + z]; })() : [p]; acc = acc.flatMap((a) => opts.map((o) => a + o)); });
+            return Array.from(new Set(acc));
+        };
+        const applyRegistryOwners = async (client, rows) => {
+            try {
+                if (!client || !rows || !rows.length) return rows;
+                const uniq = new Map(); rows.forEach((r) => { const k = hnKeyOf(r.house_numbe); if (k && !uniq.has(k)) uniq.set(k, r.house_numbe); });
+                const names = new Map();
+                const keys = Array.from(uniq.values());
+                for (let i = 0; i < keys.length; i += 60) {
+                    const vals = Array.from(new Set(keys.slice(i, i + 60).flatMap(hnVariantsOf)));
+                    const { data, error } = await client.from('land_registry').select('house_no, full_name').in('house_no', vals);
+                    if (error) throw error;
+                    (data || []).forEach((r) => { const nm = String(r.full_name || '').trim(), k = hnKeyOf(r.house_no); if (nm && k) names.set(k, nm); });
+                }
+                if (names.size) rows.forEach((r) => { const nm = names.get(hnKeyOf(r.house_numbe)); if (nm) r.owner_name = nm; });
+            } catch (e) { console.warn('land_registry owner lookup failed (ใช้ชื่อเดิม):', e && e.message ? e.message : e); }
+            return rows;
+        };
+        // ค้นหาด้วยชื่อ: หาเลขบ้านจากชื่อในทะเบียนโฉนด (ใช้ร่วมกับการค้นเดิม)
+        const registryHousesByName = async (client, term) => {
+            try {
+                const t = String(term || '').trim().replace(/[%,()"]/g, ' ').trim();
+                if (!client || t.length < 2) return [];
+                const { data, error } = await client.from('land_registry').select('house_no').ilike('full_name', `%${t}%`).limit(100);
+                if (error) throw error;
+                return (data || []).map((r) => String(r.house_no || '').replace(/"/g, '')).filter(Boolean);
+            } catch (e) { return []; }
+        };
+
         const monthMap = { 'มกราคม': 'jan', 'กุมภาพันธ์': 'feb', 'มีนาคม': 'mar', 'เมษายน': 'apr', 'พฤษภาคม': 'may', 'มิถุนายน': 'jun', 'กรกฎาคม': 'jul', 'สิงหาคม': 'aug', 'กันยายน': 'sep', 'ตุลาคม': 'oct', 'พฤศจิกายน': 'nov', 'ธันวาคม': 'dec' };
         const months = [ { key: 'jan', label: 'ม.ค.' }, { key: 'feb', label: 'ก.พ.' }, { key: 'mar', label: 'มี.ค.' }, { key: 'apr', label: 'เม.ย.' }, { key: 'may', label: 'พ.ค.' }, { key: 'jun', label: 'มิ.ย.' }, { key: 'jul', label: 'ก.ค.' }, { key: 'aug', label: 'ส.ค.' }, { key: 'sep', label: 'ก.ย.' }, { key: 'oct', label: 'ต.ค.' }, { key: 'nov', label: 'พ.ย.' }, { key: 'dec', label: 'ธ.ค.' } ];
         const getItemKey = (item) => `${item.house_numbe}-${item.year}`;
@@ -243,7 +297,16 @@
                 setError('');
                 
                 try {
-                    // ดึงรหัสผ่านจากฐานข้อมูล ตาราง app_settings
+                    if (window.dbProxyEnabled && window.dbProxyEnabled() && window.dbqPinCheck) {
+                        // ตรวจ PIN ที่เซิร์ฟเวอร์ (ไม่ดึง PIN มาเทียบในเบราว์เซอร์) · ต้องเป็นแอดมินที่มีสิทธิ์ค่าส่วนกลางด้วย
+                        const chk = await window.dbqPinCheck(pin);
+                        if (chk && chk.ok) setIsAdmin(true);
+                        else if (chk && chk.admin === false) setError('บัญชี LINE นี้ไม่มีสิทธิ์จัดการค่าส่วนกลาง');
+                        else if (chk && chk.error) throw new Error(chk.error);
+                        else setError('รหัสผ่านไม่ถูกต้อง');
+                        return;
+                    }
+                    // โหมดเดิม (ไม่ใช้ DB_PROXY): ดึงรหัสผ่านจากฐานข้อมูล ตาราง app_settings
                     const { data, error: fetchError } = await supabase
                         .from('app_settings')
                         .select('admin_pin')
@@ -1012,6 +1075,9 @@
             const [resultModal, setResultModal] = useState({ isOpen: false, type: 'success', message: '' });
             const [syncProgress, setSyncProgress] = useState({ isSyncing: false, current: 0, total: 0, percent: 0, message: '' });
             const [quickEditModal, setQuickEditModal] = useState({ isOpen: false, house: null, monthKey: null, currentStatus: '' });
+            // 🆕 LIFF auto-detect — รู้ว่าเป็นบ้านไหนจาก LINE โดยไม่ต้องพิมพ์ค้นหาเอง
+            const [liffAutoFilled, setLiffAutoFilled] = useState(false);
+            const [liffChecking, setLiffChecking] = useState(false);
 
             useEffect(() => {
                 const script = document.createElement('script');
@@ -1033,6 +1099,52 @@
                     window.removeEventListener('scroll', handleScroll);
                 };
             }, []);
+
+            // 🆕 LIFF auto-detect — เปิดจาก LINE แล้วรู้เลยว่าบ้านไหน ไม่ต้องพิมพ์ค้นหาเอง
+            // ถ้าเปิดนอก LINE / ยังไม่เคยลงทะเบียนบ้าน / ยังไม่ได้ตั้งค่า LIFF ID ไว้
+            // จะไม่ทำอะไรเลย ปล่อยให้ใช้ช่องค้นหาเองได้ตามปกติทุกประการ (ตามที่ขอไว้)
+            useEffect(() => {
+                if (!supabase) return; // รอ supabase client พร้อมก่อน
+                let cancelled = false;
+
+                (async () => {
+                    setLiffChecking(true);
+                    try {
+                        // ดึง LIFF ID จาก system_settings แบบเดียวกับทุกระบบ LIFF อื่นในเครือข่ายนี้
+                        const { data: liffCfg } = await supabase
+                            .from('system_settings').select('key,value').in('key', ['liff_mini_app_id', 'invoice_liff_id']);
+                        const liffId = pickLiffId(liffCfg, 'invoice_liff_id') || null;
+                        if (!liffId || typeof liff === 'undefined') return; // ยังไม่ตั้งค่า/SDK ไม่พร้อม → ใช้ค้นหาเอง
+
+                        await liff.init({ liffId });
+                        if (cancelled) return;
+                        if (!liff.isLoggedIn()) return; // เปิดนอก LINE / ยังไม่ login → ใช้ค้นหาเอง
+
+                        const profile = await liff.getProfile();
+                        if (cancelled) return;
+
+                        // หาบ้านของ uid นี้จากทะเบียนบ้าน (userhome) — ตารางเดียวกับที่
+                        // ใช้ลงทะเบียน/ยืนยันสิทธิ์เจ้าของบ้านในระบบ LINE Bot CRM หลัก
+                        const { data: userRow } = await supabase
+                            .from('userhome').select('house_no').eq('uid', profile.userId).maybeSingle();
+                        if (cancelled || !userRow || !userRow.house_no) return; // ยังไม่เคยลงทะเบียนบ้าน → ใช้ค้นหาเอง
+
+                        let suffix = String(userRow.house_no).trim();
+                        if (suffix.startsWith('998/')) suffix = suffix.replace('998/', '');
+                        if (!suffix) return;
+
+                        setSearchSuffix(suffix);   // เติมในช่องค้นหาให้เห็นด้วย (เผื่ออยากแก้เอง)
+                        setLiffAutoFilled(true);
+                        await performSearchFor(suffix); // ค้นหาให้ทันที ไม่ต้องกดเอง
+                    } catch (e) {
+                        console.warn('LIFF auto-detect บ้านไม่สำเร็จ ใช้การค้นหาเองตามปกติ', e);
+                    } finally {
+                        if (!cancelled) setLiffChecking(false);
+                    }
+                })();
+
+                return () => { cancelled = true; };
+            }, [supabase]);
 
             const toggleDarkMode = () => {
                 const newMode = !darkMode;
@@ -1269,56 +1381,6 @@
                 }
             };
 
-            const sendTelegramNotification = async (houseNo, searchResults) => {
-                try {
-                    if (!searchResults || searchResults.length === 0) return;
-                    if (!TELEGRAM_TOKEN || TELEGRAM_TOKEN.length < 10) { console.warn("Telegram token is missing or invalid."); return; }
-
-                    const escapeHtml = (text) => {
-                        if (!text) return '';
-                        return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
-                    };
-
-                    let message = `🏠 <b>ข้อมูลการค้นหา</b>\n📍 บ้านเลขที่: <b>${escapeHtml(houseNo)}</b>\n📊 พบข้อมูล: <b>${searchResults.length} รายการ</b>\n\n`;
-                    searchResults.forEach((item, index) => {
-                        let paidCount = 0, overdueCount = 0, advanceCount = 0, waitingCount = 0; const RATE = 300;
-                        const monthlyStatus = months.map(m => {
-                            const status = item[m.key] || '';
-                            let emoji = '❓';
-                            if (status.includes('จ่ายแล้ว') || status.includes('ชำระแล้ว')) { emoji = '✅'; paidCount++; }
-                            else if (status.includes('ล่วงหน้า')) { emoji = '🔄'; advanceCount++; }
-                            else if (status.includes('ยังไม่จ่าย') || status.includes('ค้าง')) { emoji = '❌'; overdueCount++; }
-                            else if (status.includes('รอข้อมูล') || status.includes('รอตรวจสอบ')) { emoji = '⏳'; waitingCount++; }
-                            else if (status.includes('ไม่เก็บ')) { emoji = '⭕'; }
-                            return `${emoji} ${m.label}`;
-                        }).join(' ');
-                        const totalPaid = paidCount * RATE, totalUnpaid = overdueCount * RATE, totalAdvance = advanceCount * RATE;
-                        let alertStatusText = 'ปกติ';
-                        if (overdueCount > 0) alertStatusText = `ค้างชำระ ${overdueCount} เดือน`;
-                        else if (waitingCount > 0) alertStatusText = 'รอตรวจสอบ';
-                        else if (paidCount > 0 || advanceCount > 0) alertStatusText = 'ชำระครบถ้วน';
-                        message += `📋 <b>รายการที่ ${index + 1} (ปี ${item.year})</b>\n`;
-                        message += `👤 ชื่อ: ${escapeHtml(item.owner_name || '-')}\n`;
-                        message += `🏘️ ซอย: ${escapeHtml(item.soi || '-')}\n`;
-                        message += `📅 วันโอน: ${escapeHtml(item.transfer_date || '-')}\n`;
-                        message += `📊 สถานะ: ${escapeHtml(item.status || '-')}\n`;
-                        message += `⚠️ สถานะการแจ้งเตือน: <b>${escapeHtml(alertStatusText)}</b>\n`;
-                        message += `💰 <b>สรุปการเงิน:</b>\n`;
-                        message += `✅ จ่ายแล้ว: ${totalPaid.toLocaleString()} บาท\n`;
-                        message += `❌ ค้างชำระ: ${totalUnpaid.toLocaleString()} บาท\n`;
-                        message += `🔄 ล่วงหน้า: ${totalAdvance.toLocaleString()} บาท\n`;
-                        message += `📅 <b>สถานะรายเดือน:</b>\n${monthlyStatus}\n`;
-                        if (index < searchResults.length - 1) message += '\n' + '─'.repeat(20) + '\n\n';
-                    });
-                    message += `\n🕐 เวลาค้นหา: ${new Date().toLocaleString('th-TH', { timeZone: 'Asia/Bangkok', dateStyle: 'medium', timeStyle: 'medium' })}`;
-                    const telegramUrl = `https://api.telegram.org/bot${TELEGRAM_TOKEN.trim()}/sendMessage`;
-                    const response = await fetch(telegramUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: TELEGRAM_CHAT_ID, text: message, parse_mode: 'HTML' }) });
-                    if (response.status === 401) { console.warn("Telegram Error: Unauthorized (401). Please check your TELEGRAM_TOKEN."); return; }
-                    const data = await response.json();
-                    if (!data.ok) { console.warn('Telegram API Error:', data); }
-                } catch (error) { console.error('Telegram Network Error:', error); }
-            };
-
             const saveSearchLog = async (houseNo) => {
                 if (!supabase || !houseNo) return;
                 try {
@@ -1372,9 +1434,11 @@
                 try {
                     let allData = [];
                     let from = 0;
+                    const regHouses = search ? await registryHousesByName(supabase, search) : [];
+                    const searchOr = (q) => `house_numbe.ilike.%${q}%,owner_name.ilike.%${q}%` + (regHouses.length ? `,house_numbe.in.(${regHouses.map((h) => '"' + h + '"').join(',')})` : '');
                     while(true) {
                         let query = supabase.from('house_payments').select('*').order('year', { ascending: false }).order('house_numbe', { ascending: true }).range(from, from + 999);
-                        if (search) query = query.or(`house_numbe.ilike.%${search}%,owner_name.ilike.%${search}%`);
+                        if (search) query = query.or(searchOr(search));
                         const { data, error } = await query;
                         if (error) throw error;
                         allData.push(...data);
@@ -1405,7 +1469,7 @@
                             let rFrom = 0;
                             while(true) {
                                 let rQuery = supabase.from('house_payments').select('*').order('year', { ascending: false }).order('house_numbe', { ascending: true }).range(rFrom, rFrom + 999);
-                                if (search) rQuery = rQuery.or(`house_numbe.ilike.%${search}%,owner_name.ilike.%${search}%`);
+                                if (search) rQuery = rQuery.or(searchOr(search));
                                 const { data: rData } = await rQuery;
                                 if (!rData) break;
                                 refreshedAllData.push(...rData);
@@ -1425,6 +1489,7 @@
                             });
                         }
                     }
+                    await applyRegistryOwners(supabase, finalData);   // ชื่อเจ้าของตามทะเบียนโฉนด
                     setPayments(finalData);
                     return finalData;
                 } catch (err) { setError('ไม่สามารถเชื่อมต่อฐานข้อมูลได้'); return []; } finally { setLoading(false); }
@@ -1472,9 +1537,12 @@
             const handleKeyDown = (e) => { if (e.key === 'Enter') handleSearchClick(); };
             const toggleNameVisibility = (key) => setVisibleNames(prev => ({ ...prev, [key]: !prev[key] }));
 
-            // ฟังก์ชันการค้นหา ปรับปรุงใหม่ให้ประกอบร่าง "998/" อัตโนมัติ
-            const handleSearchClick = async () => {
-                let cleanSuffix = searchSuffix.trim();
+            // ฟังก์ชันการค้นหาจริง — แยกออกมาให้รับค่า suffix ตรงๆ ได้ (ไม่ใช่อ่านจาก
+            // state เฉยๆ) เพื่อให้ LIFF auto-detect เรียกใช้ได้ทันทีโดยไม่ติดปัญหา
+            // state อัปเดตช้า (stale closure) — handleSearchClick (ปุ่มค้นหาเอง)
+            // ยังทำงานเหมือนเดิมทุกประการ แค่เรียกฟังก์ชันนี้แทน
+            const performSearchFor = async (rawSuffix) => {
+                let cleanSuffix = (rawSuffix || '').trim();
                 // ถ้าเผลอพิมพ์ 998/ มาด้วย ให้ตัดออกก่อน
                 if (cleanSuffix.startsWith('998/')) {
                     cleanSuffix = cleanSuffix.replace('998/', '');
@@ -1489,10 +1557,10 @@
                 setSearchTerm(fullSearchTerm); // บันทึกคำค้นหาเต็มรูปแบบลง State
 
                 setLoading(true);
-                
+
                 // ไม่บันทึกประวัติลง Database หากเป็น Admin
                 if (!isAdmin) { saveSearchLog(fullSearchTerm); }
-                
+
                 // ปิดการใช้งาน Global Sync ตรงนี้เพื่อความรวดเร็วในการค้นหา
                 // await handleGlobalSync(true); // silent sync
 
@@ -1519,7 +1587,11 @@
                     else { setShowThankYouModal(true); if (window.confetti) { window.confetti({ particleCount: 100, spread: 70, origin: { y: 0.6 } }); } setTimeout(() => setShowThankYouModal(false), 3000); }
                 }
                 
-                if (!isAdmin) sendTelegramNotification(fullSearchTerm, results);
+            };
+
+            // ปุ่ม/Enter ค้นหาเอง — ทำงานเหมือนเดิมทุกประการ (อ่านจาก searchSuffix state)
+            const handleSearchClick = async () => {
+                await performSearchFor(searchSuffix);
             };
 
             const handleQuickEditSave = async (newStatus) => {
@@ -1647,6 +1719,11 @@
                                             <span className="text-2xl sm:text-3xl">{isAutoSyncing || loading ? 'กำลังค้นหา...' : 'ค้นหา'}</span>
                                         </button>
                                     </div>
+                                    {liffAutoFilled && (
+                                        <p className="mt-2 text-xs text-indigo-100 flex items-center justify-center gap-1.5">
+                                            <CheckCircle size={14} /> ระบบดึงข้อมูลบ้านของคุณจาก LINE ให้อัตโนมัติ — แก้เลขบ้านแล้วกดค้นหาใหม่ได้ตามปกติ
+                                        </p>
+                                    )}
                                 </div>
                                 <HomeContent 
                                     payments={payments} loading={loading} error={error} supabase={supabase}
