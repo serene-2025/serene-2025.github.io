@@ -16,7 +16,7 @@
   <script charset="utf-8" src="https://static.line-scdn.net/liff/edge/versions/2.31.2/sdk.js"></script>
     <script>window.liff||document.write('<script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"><\/script>')</script>
 <script>
-/* ─── LIFF Mini App: ใช้ LIFF ID เดียวเปิดได้ทุกหน้า 2026 (https://liff.line.me/<ID>/<หน้า>.html) ───
+/* ─── LIFF Mini App: ใช้ LIFF ID เดียวเปิดได้ทุกหน้า (https://liff.line.me/<ID>/<หน้า>.html) ───
    ตั้งค่าที่ system_settings 'liff_mini_app_id' — ถ้ายังไม่ตั้งจะใช้ LIFF ID เดิมของแต่ละหน้า (ย้ายทีละหน้าได้) */
 function pickLiffId(rows, legacyKey) {
     var m = {}; (rows || []).forEach(function (r) { m[r.key] = r.value; });
@@ -962,6 +962,25 @@ function pickLiffId(rows, legacyKey) {
         checkFormValidity();
     }
 
+    // 📜 ชื่อเจ้าของ: ใช้ทะเบียนโฉนด (land_registry) เป็นต้นทาง · ไม่มี/อ่านไม่ได้ → ใช้ชื่อใน house_payments
+    function hnVariantsOf(v) {
+      const s0 = String(v == null ? '' : v).trim(); if (!s0) return [];
+      const parts = s0.split(/(\d+)/), runs = parts.filter((_, i) => i % 2 === 1).length;
+      if (!runs || runs > 4) return [s0];
+      let acc = [''];
+      parts.forEach((p, i) => { const opts = i % 2 === 1 ? (() => { const z = p.replace(/^0+(?=\d)/, ''); return [z, '0' + z, '00' + z]; })() : [p]; acc = acc.flatMap((a) => opts.map((o) => a + o)); });
+      return Array.from(new Set(acc));
+    }
+    async function fetchRegistryOwnerName(houseNumber) {
+      try {
+        const vals = hnVariantsOf(houseNumber); if (!vals.length) return '';
+        const { data, error } = await supabaseClient.from('land_registry').select('house_no, full_name').in('house_no', vals).limit(5);
+        if (error) throw error;
+        const hit = (data || []).find((r) => String(r.full_name || '').trim());
+        return hit ? String(hit.full_name).trim() : '';
+      } catch (e) { console.warn('land_registry owner lookup failed (ใช้ชื่อเดิม):', e && e.message ? e.message : e); return ''; }
+    }
+
     async function checkUnpaidStatus(houseNumber) {
       const container = document.getElementById('unpaidStatusContainer');
       const tableBody = document.getElementById('unpaidStatusBody');
@@ -987,11 +1006,21 @@ function pickLiffId(rows, legacyKey) {
         const lastAutoFill = nameInput.getAttribute('data-autofill') || "";
         const isRememberName = document.getElementById('rememberNameToggle').checked;
 
-        if (data && data.length > 0 && data[0].owner_name && data[0].owner_name !== '-' && data[0].owner_name !== 'ไม่มีข้อมูล') {
+        const registryOwner = await fetchRegistryOwnerName(houseNumber);
+        // ถ้าทะเบียนโฉนดไม่มีบ้านนี้ → ใช้ชื่อในตารางค่าส่วนกลางของปีล่าสุดที่มีชื่อ
+        let ownerFill = registryOwner;
+        if (!ownerFill && data) {
+            for (let i = data.length - 1; i >= 0; i--) {
+                const nm = String(data[i].owner_name || '').trim();
+                if (nm && nm !== '-' && nm !== 'ไม่มีข้อมูล') { ownerFill = nm; break; }
+            }
+        }
+
+        if (ownerFill) {
             if (!isRememberName) {
                 if (currentName === "" || currentName === lastAutoFill) {
-                    nameInput.value = data[0].owner_name;
-                    nameInput.setAttribute('data-autofill', data[0].owner_name);
+                    nameInput.value = ownerFill;
+                    nameInput.setAttribute('data-autofill', ownerFill);
                     checkFormValidity();
                 }
             }
