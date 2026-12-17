@@ -62,7 +62,13 @@ button:focus-visible,input:focus-visible{outline:3px solid #8DA2FF;outline-offse
 .cam .tools button{width:44px;height:44px;border-radius:50%;border:0;background:rgba(20,24,43,.72);color:#fff;font-size:17px}
 .cam .tools button[aria-pressed=true]{background:#fff;color:var(--night)}
 .busy .cam{aspect-ratio:auto;height:0;max-height:0;border-radius:0}
-.busy .camnote,.busy .manual,.busy .hint,.busy #liffScanWrap{display:none}
+.busy .camnote,.busy .manual,.busy .hint,.busy #liffPanel,.busy .hop{display:none}
+.lscan .cam,.lscan .camnote,.lscan .photo{display:none}
+.btn.big{height:68px;font-size:19px;border-radius:20px;box-shadow:0 8px 20px rgba(214,51,108,.28)}
+.hop{margin-top:12px;background:#fff;border:2px solid #F3C77A;border-radius:18px;padding:14px}
+.hop b{display:block;margin-bottom:4px}
+.hop p{margin:0 0 10px;font-size:13px;color:var(--muted)}
+.diag{font-size:11px;color:#9AA3C4;margin-top:4px;word-break:break-word}
 .photo{margin-top:12px}
 .busy .photo{display:none}
 .camnote{font-size:12px;color:var(--muted);margin:8px 2px 0;text-align:center}
@@ -170,6 +176,15 @@ button:focus-visible,input:focus-visible{outline:3px solid #8DA2FF;outline-offse
 
     <!-- โหมดสแกน -->
     <div id="paneScan">
+      <div id="liffPanel" hidden>
+        <button class="btn primary block big" id="liffScanBig" type="button">📷 กดเพื่อสแกนด้วยกล้อง</button>
+        <div class="hint" style="text-align:center">เปิดกล้องสแกนของ LINE ทันที — สแกนแล้วตรวจชื่อ/ของรางวัล และกดยืนยันจ่ายของ</div>
+      </div>
+      <div class="hop" id="liffHop" hidden>
+        <b id="hopTitle">เปิดแบบสแกนด้วยกล้อง LINE</b>
+        <p id="hopMsg"></p>
+        <button class="btn primary block" id="hopBtn" type="button">เปิดผ่าน LINE (LIFF) แล้วสแกนได้ทันที</button>
+      </div>
       <div class="cam" id="cam">
         <video id="vid" playsinline muted autoplay></video>
         <div class="frame" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
@@ -178,6 +193,7 @@ button:focus-visible,input:focus-visible{outline:3px solid #8DA2FF;outline-offse
           <div class="big" id="veilIc">📷</div>
           <div style="font-weight:800" id="veilTitle">กล้องยังไม่เปิด</div>
           <div style="font-size:13px;color:#C9CFE8" id="veilMsg">แตะปุ่มด้านล่างเพื่อเปิดกล้อง หรือกรอกรหัสด้วยมือก็ได้</div>
+          <div class="diag" id="veilDiag" hidden></div>
           <button class="btn primary sm" id="veilBtn" type="button">เปิดกล้อง</button>
           <button class="btn sm" id="veilBtn2" type="button" hidden>เปิดใน Chrome / Safari</button>
           <button class="btn sm" id="veilBtn3" type="button" hidden>คัดลอกลิงก์หน้านี้</button>
@@ -199,7 +215,6 @@ button:focus-visible,input:focus-visible{outline:3px solid #8DA2FF;outline-offse
         <button class="btn primary" type="submit" id="codeGo">ตรวจรหัส</button>
       </form>
       <div class="hint">ใช้เครื่องยิงบาร์โค้ดได้ — คลิกช่องนี้แล้วยิง ระบบจะตรวจให้เองเมื่อได้รหัสครบ</div>
-      <div style="margin-top:10px" id="liffScanWrap" hidden><button class="btn block" id="liffScanBtn" type="button">📲 ใช้กล้องสแกนของ LINE</button></div>
     </div>
 
     <!-- โหมดค้นหา -->
@@ -231,7 +246,23 @@ button:focus-visible,input:focus-visible{outline:3px solid #8DA2FF;outline-offse
   const API_BASE = appCfg('EDGE_FUNCTION_URL', `${SUPABASE_URL}/functions/v1/line-webhook`);
   const TENANT_KEY = appCfg('TENANT_KEY', '');
   const QS = new URLSearchParams(location.search);
-  const LIFF_ID = QS.get('liffId') || appCfg('MINI_APP_ID', '') || appCfgIn('LIFF_FALLBACK', 'admin', '2009815540-mD9OJXZa');
+  let LIFF_ID = QS.get('liffId') || appCfg('MINI_APP_ID', '') || appCfgIn('LIFF_FALLBACK', 'admin', '2009815540-mD9OJXZa');
+  let miniKnown = !!(QS.get('liffId') || appCfg('MINI_APP_ID', ''));   // true = รู้ Mini App ID (เปิดทุกหน้าผ่าน liff.line.me/<ID>/<หน้า>.html ได้)
+  const cleanSetting = (v) => { if (typeof v === 'string') { try { const j = JSON.parse(v); if (typeof j === 'string') v = j; } catch (e) { /* ใช้ค่าดิบ */ } } v = v == null ? '' : String(v).trim(); return v && v.indexOf('YOUR_') !== 0 ? v : ''; };
+  async function resolveMiniId() {   // เหมือนหน้าอื่นในระบบ: system_settings.liff_mini_app_id
+    if (miniKnown) return;
+    try {
+      const ac = new AbortController(), t = setTimeout(() => ac.abort(), 3500);
+      const res = await fetch(`${SUPABASE_URL}/rest/v1/system_settings?key=eq.liff_mini_app_id&select=value`, { headers: { apikey: SUPABASE_KEY, Authorization: 'Bearer ' + SUPABASE_KEY }, signal: ac.signal });
+      clearTimeout(t);
+      const rows = res.ok ? await res.json() : [];
+      const v = cleanSetting(rows && rows[0] && rows[0].value);
+      if (v) { LIFF_ID = v; miniKnown = true; }
+    } catch (e) { /* ใช้ค่าสำรอง */ }
+  }
+  const liffLink = () => `https://liff.line.me/${LIFF_ID}/wheel_scan.html`;
+  let useLiffScan = false;
+  const canLiffScan = () => { try { return !!(window.liff && liff.isApiAvailable && liff.isApiAvailable('scanCodeV2')); } catch (e) { return false; } };
   const TZ = 'Asia/Bangkok';
   const CODE_RE = /WH[A-Z0-9]{8}/;
   const LOG_KEY = 'wheel_scan_log_v1';
@@ -299,10 +330,10 @@ button:focus-visible,input:focus-visible{outline:3px solid #8DA2FF;outline-offse
     bootShow('boot', 'กำลังเตรียมหน้าสแกนรับของ…', 'ใช้บัญชี LINE ของแอดมินที่มีสิทธิ์จัดการวงล้อของขวัญ');
     try {
       if (!(await ensureLiffSdk())) throw new Error('โหลดระบบ LINE ไม่สำเร็จ ตรวจสอบอินเทอร์เน็ตแล้วลองใหม่');
+      await resolveMiniId();
       await liff.init({ liffId: LIFF_ID, withLoginOnExternalBrowser: true });
       if (!liff.isLoggedIn()) { bootShow('login', 'กำลังพาไปเข้าสู่ระบบ LINE…', ''); liff.login({ redirectUri: location.href }); return; }
       profile = await liff.getProfile();
-      setupLiffScan();
     } catch (e) {
       bootShow('error', 'เปิดหน้านี้ไม่สำเร็จ', String(e.message || e) + '\n\nถ้าข้อความพูดถึง redirect / endpoint: ให้ตั้ง Endpoint URL ของ LIFF ให้เป็นโฟลเดอร์ที่เก็บหน้าเว็บนี้ (ลงท้ายด้วย /)');
       return;
@@ -320,8 +351,9 @@ button:focus-visible,input:focus-visible{outline:3px solid #8DA2FF;outline-offse
     $('whoName').textContent = (profile && profile.displayName) || 'แอดมิน';
     const mi = $('meImg'); const pic = httpUrl(profile && profile.pictureUrl); if (pic) { mi.src = pic; mi.hidden = false; }
     if (warn) { const a = $('alertBox'); a.textContent = '⚠️ ' + warn; a.hidden = false; }
-    renderLog(); startCamera();
+    renderLog(); setupScanMode();
     const q = (QS.get('code') || '').toUpperCase(); if (CODE_RE.test(q)) handleCode(q.match(CODE_RE)[0], 'link');
+    else if (useLiffScan) setTimeout(liffScanOnce, 350);
   }
 
   // ═════════ กล้อง ═════════
@@ -329,6 +361,7 @@ button:focus-visible,input:focus-visible{outline:3px solid #8DA2FF;outline-offse
   const vid = $('vid');
   const IN_LINE = /\bLine\//i.test(navigator.userAgent || '');   // เบราว์เซอร์ในแอป LINE (WebView) — มักไม่ยอมให้เว็บขอสิทธิ์กล้อง
   function veil(show, ic, title, msg, btn, ext) {
+    $('veilDiag').hidden = true;
     $('veil').hidden = !show; $('cam').classList.toggle('noscan', !!show); if (!show) return;
     $('veilIc').textContent = ic || '📷'; $('veilTitle').textContent = title || ''; $('veilMsg').textContent = msg || '';
     $('veilBtn').hidden = !btn; $('veilBtn').textContent = btn || '';
@@ -348,6 +381,7 @@ button:focus-visible,input:focus-visible{outline:3px solid #8DA2FF;outline-offse
   }
   async function startCamera() {
     stopCamera();
+    if (useLiffScan) return;
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { camErr = true; veil(true, '🚫', 'เบราว์เซอร์นี้เปิดกล้องไม่ได้', IN_LINE ? 'เบราว์เซอร์ในแอป LINE ไม่รองรับกล้อง — เปิดหน้านี้ใน Chrome / Safari แทน หรือกรอกรหัสด้วยมือ' : 'ใช้ช่องกรอกรหัสด้านล่าง หรือ "กล้องสแกนของ LINE" แทน', null, IN_LINE); return; }
     veil(true, '⏳', 'กำลังขอสิทธิ์ใช้กล้อง…', 'ถ้ามีหน้าต่างถามสิทธิ์ ให้กด "อนุญาต"', null, false);
     try {
@@ -366,6 +400,10 @@ button:focus-visible,input:focus-visible{outline:3px solid #8DA2FF;outline-offse
         ? (IN_LINE ? 'เบราว์เซอร์ในแอป LINE มักไม่ถามสิทธิ์กล้อง จึงถูกปฏิเสธทันที — กด "เปิดใน Chrome / Safari" (ครั้งแรกอาจต้องล็อกอิน LINE ใหม่) หรือกรอกรหัสด้วยมือ' : 'อนุญาตการใช้กล้องของหน้านี้ในการตั้งค่าเบราว์เซอร์ แล้วกด "เปิดกล้อง" หรือกรอกรหัสด้วยมือ')
         : String((e && e.message) || e);
       veil(true, denied ? '🔒' : '📷', denied ? 'ยังไม่ได้อนุญาตใช้กล้อง' : 'เปิดกล้องไม่สำเร็จ', msg, 'เปิดกล้องอีกครั้ง', IN_LINE);
+      let perm = '?'; try { if (navigator.permissions && navigator.permissions.query) perm = (await navigator.permissions.query({ name: 'camera' })).state; } catch (e2) { /* เบราว์เซอร์ไม่รองรับ */ }
+      const dg = $('veilDiag'); dg.hidden = false; dg.textContent = `รายละเอียด: ${(e && e.name) || 'Error'}${e && e.message ? ' · ' + String(e.message).slice(0, 80) : ''} · สิทธิ์กล้อง=${perm} · https=${window.isSecureContext} · LINE=${IN_LINE}`;
+      if (!IN_LINE && (denied || perm === 'denied')) $('veilMsg').textContent = perm === 'denied'
+        ? 'เบราว์เซอร์บล็อกกล้องของเว็บนี้ไว้ — แตะไอคอนกุญแจ/ปรับแต่งข้างช่องที่อยู่เว็บ → สิทธิ์ → กล้อง → อนุญาต แล้วโหลดหน้าใหม่' : $('veilMsg').textContent;
     }
   }
   function stopCamera() {
@@ -413,6 +451,27 @@ button:focus-visible,input:focus-visible{outline:3px solid #8DA2FF;outline-offse
   async function toggleTorch() {
     try { const tr = stream && stream.getVideoTracks()[0]; if (!tr) return; torchOn = !torchOn; await tr.applyConstraints({ advanced: [{ torch: torchOn }] }); $('torchBtn').setAttribute('aria-pressed', String(torchOn)); }
     catch (e) { torchOn = false; $('torchBtn').setAttribute('aria-pressed', 'false'); }
+  }
+
+  // ═════════ กล้องสแกนของ LINE (liff.scanCodeV2) — เปิดกล้องได้ทันทีเมื่อเปิดหน้านี้ผ่านลิงก์ LIFF ═════════
+  async function liffScanOnce() {
+    if (!useLiffScan || busy || state !== 'idle') return;
+    try { const r = await liff.scanCodeV2(); if (r && r.value) onRaw(String(r.value)); }
+    catch (e) { /* ผู้ใช้ปิดกล้องเอง — ปุ่มใหญ่ยังกดสแกนใหม่ได้ */ }
+  }
+  function setupScanMode() {
+    useLiffScan = canLiffScan();
+    document.body.classList.toggle('lscan', useLiffScan);
+    $('liffPanel').hidden = !useLiffScan;
+    const hop = $('liffHop'); hop.hidden = true;
+    let hopped = false; try { hopped = sessionStorage.getItem('ws_hop') === '1'; sessionStorage.removeItem('ws_hop'); } catch (e) { /* ignore */ }
+    if (useLiffScan) { stopCamera(); return; }
+    if (IN_LINE) {   // เปิดอยู่ในเบราว์เซอร์ของแอป LINE แบบลิงก์ธรรมดา → ใช้กล้องสแกนของ LINE ไม่ได้ ต้องเปิดผ่านลิงก์ LIFF
+      if (hopped) { $('hopTitle').textContent = 'ยังใช้กล้องสแกนของ LINE ไม่ได้'; $('hopMsg').textContent = 'เปิดผ่าน LIFF แล้ว แต่ LINE ยังไม่ให้ใช้กล้องสแกน — ให้ผู้ดูแลเปิดสวิตช์ "Scan QR" ของ LIFF นี้ที่ LINE Developers (Console → LIFF) และอัปเดตแอป LINE เป็นเวอร์ชันล่าสุด ระหว่างนี้ใช้ปุ่มถ่ายรูป QR หรือกรอกรหัสด้านล่างได้'; $('hopBtn').hidden = true; hop.hidden = false; }
+      else if (miniKnown) { $('hopMsg').textContent = 'หน้านี้เปิดแบบลิงก์ธรรมดาในแอป LINE จึงเปิดกล้องไม่ได้ — กดปุ่มด้านล่างเพื่อเปิดผ่าน LINE (LIFF) แล้วกล้องสแกนจะเปิดให้ทันที'; $('hopBtn').hidden = false; hop.hidden = false; $('hopBtn').onclick = () => { try { sessionStorage.setItem('ws_hop', '1'); } catch (e) { /* ignore */ } location.href = liffLink(); }; }
+      else { $('hopMsg').textContent = 'ให้เปิดหน้านี้ผ่านลิงก์ LIFF รูปแบบ https://liff.line.me/<Mini App ID>/wheel_scan.html (ดู Mini App ID ที่หน้าแอดมิน → ตั้งค่า LIFF) กล้องสแกนของ LINE จึงจะเปิดได้ทันที'; $('hopBtn').hidden = true; hop.hidden = false; }
+    }
+    startCamera();
   }
 
   // ═════════ ถ่ายรูป QR ด้วยแอปกล้องของมือถือ (ใช้ได้แม้ WebView ของ LINE ไม่ให้สิทธิ์กล้อง) ═════════
@@ -498,8 +557,9 @@ button:focus-visible,input:focus-visible{outline:3px solid #8DA2FF;outline-offse
   function nextScan() {
     state = 'idle'; current = null; $('result').innerHTML = ''; $('codeIn').value = ''; $('paneScan').classList.remove('busy');
     lastAt = Date.now();   // กันอ่าน QR เดิมซ้ำทันที
-    if (!stream && !camErr && $('paneScan').hidden === false) startCamera();
-    if (window.matchMedia && !matchMedia('(pointer:coarse)').matches) $('codeIn').focus();
+    if (useLiffScan) setTimeout(liffScanOnce, 250);
+    else if (!stream && !camErr && $('paneScan').hidden === false) startCamera();
+    if (!useLiffScan && window.matchMedia && !matchMedia('(pointer:coarse)').matches) $('codeIn').focus();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
@@ -605,19 +665,7 @@ button:focus-visible,input:focus-visible{outline:3px solid #8DA2FF;outline-offse
   document.addEventListener('visibilitychange', () => { if (document.hidden) { stopCamera(); } else if (!$('paneScan').hidden && $('main').hidden === false && !stream && !camErr) startCamera(); });
   window.addEventListener('pagehide', stopCamera);
 
-  // กล้องสแกนของ LINE (ถ้ามีในแอป LINE) — ใช้เป็นทางเลือกเมื่อกล้องเบราว์เซอร์ใช้ไม่ได้
-  function setupLiffScan() {
-    try {
-      if (window.liff && liff.isApiAvailable && liff.isApiAvailable('scanCodeV2')) {
-        $('liffScanWrap').hidden = false;
-        $('liffScanBtn').onclick = async () => {
-          try { stopCamera(); const r = await liff.scanCodeV2(); if (r && r.value) onRaw(r.value); }
-          catch (e) { /* ผู้ใช้ปิดเอง */ }
-          finally { if (!$('paneScan').hidden && state === 'idle') startCamera(); }
-        };
-      }
-    } catch (e) { /* ignore */ }
-  }
+  $('liffScanBig').onclick = liffScanOnce;
   boot();
 })();
 </script>
