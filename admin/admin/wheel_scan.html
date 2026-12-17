@@ -55,6 +55,7 @@ button:focus-visible,input:focus-visible{outline:3px solid #8DA2FF;outline-offse
 .cam .beam{position:absolute;left:14%;right:14%;height:2px;background:linear-gradient(90deg,transparent,#FF6B9A,transparent);top:14%;animation:beam 2.2s ease-in-out infinite alternate}
 @keyframes beam{to{top:86%}}
 @media (prefers-reduced-motion:reduce){.cam .beam{animation:none;top:50%}}
+.cam.noscan .beam,.cam.noscan .frame{display:none}
 .cam .veil{position:absolute;inset:0;background:rgba(20,24,43,.78);color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center;padding:24px}
 .cam .veil .big{font-size:34px}
 .cam .tools{position:absolute;right:10px;bottom:10px;display:flex;gap:8px}
@@ -176,6 +177,8 @@ button:focus-visible,input:focus-visible{outline:3px solid #8DA2FF;outline-offse
           <div style="font-weight:800" id="veilTitle">กล้องยังไม่เปิด</div>
           <div style="font-size:13px;color:#C9CFE8" id="veilMsg">แตะปุ่มด้านล่างเพื่อเปิดกล้อง หรือกรอกรหัสด้วยมือก็ได้</div>
           <button class="btn primary sm" id="veilBtn" type="button">เปิดกล้อง</button>
+          <button class="btn sm" id="veilBtn2" type="button" hidden>เปิดใน Chrome / Safari</button>
+          <button class="btn sm" id="veilBtn3" type="button" hidden>คัดลอกลิงก์หน้านี้</button>
         </div>
         <div class="tools">
           <button type="button" id="torchBtn" aria-label="เปิด/ปิดไฟฉาย" aria-pressed="false" hidden><i class="fa-solid fa-bolt"></i></button>
@@ -317,14 +320,28 @@ button:focus-visible,input:focus-visible{outline:3px solid #8DA2FF;outline-offse
   // ═════════ กล้อง ═════════
   let stream = null, facing = 'environment', detector = null, jsqrReady = false, timer = null, torchOn = false, canvas = null, camErr = false;
   const vid = $('vid');
-  function veil(show, ic, title, msg, btn) {
-    $('veil').hidden = !show; if (!show) return;
+  const IN_LINE = /\bLine\//i.test(navigator.userAgent || '');   // เบราว์เซอร์ในแอป LINE (WebView) — มักไม่ยอมให้เว็บขอสิทธิ์กล้อง
+  function veil(show, ic, title, msg, btn, ext) {
+    $('veil').hidden = !show; $('cam').classList.toggle('noscan', !!show); if (!show) return;
     $('veilIc').textContent = ic || '📷'; $('veilTitle').textContent = title || ''; $('veilMsg').textContent = msg || '';
     $('veilBtn').hidden = !btn; $('veilBtn').textContent = btn || '';
+    $('veilBtn2').hidden = !ext; $('veilBtn3').hidden = !ext;
+  }
+  function externalUrl() { try { const u = new URL(location.href); u.searchParams.set('openExternalBrowser', '1'); return u.href; } catch (e) { return location.href; } }
+  function openExternal() {
+    const u = externalUrl();
+    try { if (window.liff && liff.openWindow) { liff.openWindow({ url: u, external: true }); return; } } catch (e) { /* ลองวิธีถัดไป */ }
+    try { window.open(u, '_blank'); } catch (e) { location.href = u; }
+  }
+  async function copyLink() {
+    const u = location.href.replace(/([?&])openExternalBrowser=1&?/, '$1').replace(/[?&]$/, '');
+    try { await navigator.clipboard.writeText(u); $('veilMsg').textContent = 'คัดลอกลิงก์แล้ว — เปิด Chrome/Safari แล้ววางที่ช่องที่อยู่เว็บ'; }
+    catch (e) { try { const t = document.createElement('textarea'); t.value = u; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove(); $('veilMsg').textContent = 'คัดลอกลิงก์แล้ว — เปิด Chrome/Safari แล้ววางที่ช่องที่อยู่เว็บ'; } catch (e2) { $('veilMsg').textContent = u; } }
   }
   async function startCamera() {
     stopCamera();
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { camErr = true; veil(true, '🚫', 'เบราว์เซอร์นี้เปิดกล้องไม่ได้', 'ใช้ช่องกรอกรหัสด้านล่าง หรือ "กล้องสแกนของ LINE" แทน'); return; }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { camErr = true; veil(true, '🚫', 'เบราว์เซอร์นี้เปิดกล้องไม่ได้', IN_LINE ? 'เบราว์เซอร์ในแอป LINE ไม่รองรับกล้อง — เปิดหน้านี้ใน Chrome / Safari แทน หรือกรอกรหัสด้วยมือ' : 'ใช้ช่องกรอกรหัสด้านล่าง หรือ "กล้องสแกนของ LINE" แทน', null, IN_LINE); return; }
+    veil(true, '⏳', 'กำลังขอสิทธิ์ใช้กล้อง…', 'ถ้ามีหน้าต่างถามสิทธิ์ ให้กด "อนุญาต"', null, false);
     try {
       stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
       vid.srcObject = stream; await vid.play().catch(() => {});
@@ -337,7 +354,10 @@ button:focus-visible,input:focus-visible{outline:3px solid #8DA2FF;outline-offse
     } catch (e) {
       camErr = true;
       const denied = e && (e.name === 'NotAllowedError' || e.name === 'SecurityError');
-      veil(true, denied ? '🔒' : '📷', denied ? 'ยังไม่ได้อนุญาตใช้กล้อง' : 'เปิดกล้องไม่สำเร็จ', denied ? 'อนุญาตการใช้กล้องของหน้านี้ในการตั้งค่าเบราว์เซอร์/LINE แล้วกด "เปิดกล้อง" หรือกรอกรหัสด้วยมือ' : String((e && e.message) || e), 'เปิดกล้อง');
+      const msg = denied
+        ? (IN_LINE ? 'เบราว์เซอร์ในแอป LINE มักไม่ถามสิทธิ์กล้อง จึงถูกปฏิเสธทันที — กด "เปิดใน Chrome / Safari" (ครั้งแรกอาจต้องล็อกอิน LINE ใหม่) หรือกรอกรหัสด้วยมือ' : 'อนุญาตการใช้กล้องของหน้านี้ในการตั้งค่าเบราว์เซอร์ แล้วกด "เปิดกล้อง" หรือกรอกรหัสด้วยมือ')
+        : String((e && e.message) || e);
+      veil(true, denied ? '🔒' : '📷', denied ? 'ยังไม่ได้อนุญาตใช้กล้อง' : 'เปิดกล้องไม่สำเร็จ', msg, 'เปิดกล้องอีกครั้ง', IN_LINE);
     }
   }
   function stopCamera() {
@@ -518,6 +538,7 @@ button:focus-visible,input:focus-visible{outline:3px solid #8DA2FF;outline-offse
   // ═════════ เหตุการณ์ ═════════
   $('tabScan').onclick = () => setTab('scan'); $('tabFind').onclick = () => setTab('find');
   $('veilBtn').onclick = () => startCamera();
+  $('veilBtn2').onclick = openExternal; $('veilBtn3').onclick = copyLink;
   $('flipBtn').onclick = () => { facing = facing === 'environment' ? 'user' : 'environment'; startCamera(); };
   $('torchBtn').onclick = toggleTorch;
   $('bootRetry').onclick = boot;
