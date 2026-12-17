@@ -19133,6 +19133,44 @@ const CAR_PER_PAGE = 30;
                 });
         }
 
+        // 📜 ชื่อเจ้าของในตารางค่าส่วนกลาง (house_payments) ให้ตรงกับทะเบียนโฉนด (land_registry = ต้นทางชื่อ)
+        function ownerNameSyncBarHtml() {
+            return '<div class="glass rounded-3xl p-3 mb-4 flex items-center justify-between gap-2 text-xs text-slate-600" data-testid="oc-sync-bar">' +
+                '<span>📜 ชื่อเจ้าของในค่าส่วนกลาง/ใบแจ้งหนี้ ใช้ตามทะเบียนโฉนด — แก้ชื่อที่ทะเบียนโฉนดที่เดียว ระบบอื่นตามอัตโนมัติ</span>' +
+                '<button onclick="openOwnerNameSync()" data-testid="oc-sync-btn" class="shrink-0 px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold">🔄 ตรวจ/ซิงก์ชื่อค่าส่วนกลาง</button></div>';
+        }
+        async function openOwnerNameSync(fromYear) {
+            openFormModal('🔄 ซิงก์ชื่อค่าส่วนกลางให้ตรงทะเบียนโฉนด', '<div class="py-10 text-center text-slate-400">⏳ กำลังตรวจ...</div>');
+            try {
+                const res = await fetch(`${API_BASE_URL}/api/admin/audience/house_payments_owner_sync${fromYear ? '?fromYear=' + encodeURIComponent(fromYear) : ''}`);
+                const d = await res.json();
+                if (!res.ok) throw new Error(d.error || 'ตรวจไม่สำเร็จ');
+                const rows = (d.items || []).slice(0, 60).map(it => '<tr class="border-t border-slate-100"><td class="p-2 font-bold">' + escapeHtml(it.house_no) + (it.soi ? ' <span class="text-slate-400 font-normal">ซ.' + escapeHtml(it.soi) + '</span>' : '') + '</td><td class="p-2">' + escapeHtml(it.year) + '</td>' +
+                    '<td class="p-2 text-rose-600">' + (it.current ? escapeHtml(it.current) : '<i class="text-slate-400">(ว่าง)</i>') + '</td><td class="p-2 text-emerald-700 font-bold">' + escapeHtml(it.registry) + '</td></tr>').join('');
+                openFormModal('🔄 ซิงก์ชื่อค่าส่วนกลางให้ตรงทะเบียนโฉนด',
+                    '<div class="space-y-3 text-xs text-slate-600" data-testid="oc-sync-modal">' +
+                    '<div class="flex items-end gap-2"><div><label class="block text-[11px] font-bold mb-1">ตรวจตั้งแต่ปี (พ.ศ.)</label><input id="oc-sync-year" type="number" value="' + escapeHtml(d.fromYear) + '" class="w-28 border border-slate-200 rounded-xl px-2 py-2 text-xs"></div>' +
+                    '<button onclick="openOwnerNameSync(document.getElementById(\'oc-sync-year\').value)" class="px-3 py-2 rounded-xl bg-slate-100 font-bold">ตรวจใหม่</button></div>' +
+                    '<div class="grid grid-cols-2 gap-2"><div class="bg-slate-50 rounded-xl p-2">ตรวจ <b>' + d.checked + '</b> แถว</div><div class="bg-emerald-50 rounded-xl p-2">ตรงทะเบียน <b>' + d.matched + '</b></div>' +
+                    '<div class="bg-rose-50 rounded-xl p-2" data-testid="oc-sync-mismatch">ไม่ตรง <b>' + d.mismatched + '</b> (ว่าง ' + d.blank + ')</div><div class="bg-amber-50 rounded-xl p-2">ไม่มีในทะเบียน <b>' + d.no_registry + '</b> (ไม่แตะ)</div></div>' +
+                    (d.mismatched ? '<div class="max-h-64 overflow-auto rounded-xl border border-slate-100"><table class="w-full text-left"><thead class="bg-slate-50 text-slate-500"><tr><th class="p-2">บ้าน</th><th class="p-2">ปี</th><th class="p-2">ชื่อตอนนี้</th><th class="p-2">ตามทะเบียนโฉนด</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+                        (d.mismatched > 60 ? '<div class="text-[11px] text-slate-400">แสดง 60 จาก ' + d.mismatched + ' รายการ' + (d.truncated ? ' (ตรวจได้ 500 รายการแรก แต่ซิงก์จะทำครบทุกรายการ)' : '') + '</div>' : '') +
+                        '<button id="oc-sync-go" onclick="runOwnerNameSync(' + Number(d.fromYear) + ')" class="w-full py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold">🔄 ซิงก์ทั้งหมด ' + d.mismatched + ' แถว ให้ตรงทะเบียนโฉนด</button>'
+                        : '<div class="text-center py-6 text-emerald-600 font-bold" data-testid="oc-sync-clean">✅ ชื่อทุกแถวตรงกับทะเบียนโฉนดแล้ว</div>') +
+                    '<div class="text-[11px] text-slate-400">ตรวจเฉพาะปีที่เลือกเป็นต้นไป · ปีก่อนหน้าเป็นชื่อเจ้าของเดิมตามประวัติ ไม่แตะ · บ้านที่ไม่มีในทะเบียนโฉนดคงชื่อเดิม</div></div>');
+            } catch (e) {
+                openFormModal('🔄 ซิงก์ชื่อค่าส่วนกลาง', '<div class="py-8 text-center text-rose-500">❌ ' + escapeHtml(e.message) + '</div>');
+            }
+        }
+        async function runOwnerNameSync(fromYear) {
+            const btn = document.getElementById('oc-sync-go'); if (btn) { btn.disabled = true; btn.textContent = '⏳ กำลังซิงก์...'; }
+            try {
+                const d = await admPost('house_payments_owner_sync', { fromYear });
+                showToast('✅ ซิงก์ชื่อแล้ว ' + (d.updated || 0) + ' แถว' + ((d.errors || []).length ? ' · มีข้อผิดพลาด ' + d.errors.length : ''), (d.errors || []).length ? 'error' : 'success');
+                openOwnerNameSync(fromYear);
+            } catch (e) { showToast('❌ ' + e.message, 'error'); if (btn) { btn.disabled = false; btn.textContent = 'ลองอีกครั้ง'; } }
+        }
+
         // 📊 สถิติ "สมาชิกสับสนตรงไหน" (โหลดเมื่อเปิดแผง)
         const OWNER_REASON_LABEL = { name_not_in_deed: 'ชื่อไม่อยู่ในโฉนด', name_typo: 'ชื่อพิมพ์ผิด', deed_data_wrong: 'ข้อมูลโฉนดในระบบผิด', doc_invalid: 'เอกสารไม่ถูกต้อง', other: 'อื่น ๆ', unspecified: 'ไม่ได้ระบุเหตุผล' };
         function ownerClaimStatsHtml() {
@@ -19482,7 +19520,7 @@ const CAR_PER_PAGE = 30;
                 '<button onclick="' + (isRemovals ? 'loadMemberRemovals()' : isClaims ? 'loadOwnerClaims()' : isResidents ? 'loadResidentApprovals()' : 'loadOwnershipList()') + '" class="ml-auto px-3 py-2 rounded-xl text-xs font-bold bg-white border border-slate-200 text-slate-600">🔄 รีเฟรช</button>' +
                 '</div>' +
                 '<div id="ow-search-info" class="text-xs text-slate-500 mb-2 px-1"></div>' +
-                (isClaims ? ownerClaimHelpHtml() + ownerClaimStatsHtml() : '') +
+                (isClaims ? ownerClaimHelpHtml() + ownerNameSyncBarHtml() + ownerClaimStatsHtml() : '') +
                 '<div id="' + (isClaims ? 'owner-claims-bar' : 'ownership-bar-unused') + '"></div>' +
                 '<div id="' + (isRemovals ? 'removal-list' : isClaims ? 'owner-claims-list' : isResidents ? 'resident-approvals-list' : 'ownership-list') + '"></div></div>';
             lucide.createIcons();
