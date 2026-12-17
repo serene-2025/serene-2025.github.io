@@ -63,6 +63,8 @@ button:focus-visible,input:focus-visible{outline:3px solid #8DA2FF;outline-offse
 .cam .tools button[aria-pressed=true]{background:#fff;color:var(--night)}
 .busy .cam{aspect-ratio:auto;height:0;max-height:0;border-radius:0}
 .busy .camnote,.busy .manual,.busy .hint,.busy #liffScanWrap{display:none}
+.photo{margin-top:12px}
+.busy .photo{display:none}
 .camnote{font-size:12px;color:var(--muted);margin:8px 2px 0;text-align:center}
 
 .btn{height:48px;border-radius:14px;border:1px solid var(--line);background:#fff;color:var(--ink);font-weight:800;font-size:15px;padding:0 18px;display:inline-flex;align-items:center;justify-content:center;gap:8px}
@@ -184,6 +186,11 @@ button:focus-visible,input:focus-visible{outline:3px solid #8DA2FF;outline-offse
           <button type="button" id="torchBtn" aria-label="เปิด/ปิดไฟฉาย" aria-pressed="false" hidden><i class="fa-solid fa-bolt"></i></button>
           <button type="button" id="flipBtn" aria-label="สลับกล้อง" hidden><i class="fa-solid fa-camera-rotate"></i></button>
         </div>
+      </div>
+      <div class="photo" id="photoWrap">
+        <button class="btn block" id="photoBtn" type="button">📸 ถ่ายรูป QR ด้วยแอปกล้องของมือถือ</button>
+        <input type="file" id="photoIn" accept="image/*" capture="environment" hidden>
+        <div class="hint" style="text-align:center">ใช้ได้แม้กล้องในหน้านี้เปิดไม่ได้ — ถ่ายให้ QR อยู่กลางภาพและชัด</div>
       </div>
       <div class="camnote" id="camNote">ให้ QR / บาร์โค้ดอยู่กลางกรอบ ระบบจะอ่านอัตโนมัติ</div>
 
@@ -330,8 +337,9 @@ button:focus-visible,input:focus-visible{outline:3px solid #8DA2FF;outline-offse
   function externalUrl() { try { const u = new URL(location.href); u.searchParams.set('openExternalBrowser', '1'); return u.href; } catch (e) { return location.href; } }
   function openExternal() {
     const u = externalUrl();
-    try { if (window.liff && liff.openWindow) { liff.openWindow({ url: u, external: true }); return; } } catch (e) { /* ลองวิธีถัดไป */ }
-    try { window.open(u, '_blank'); } catch (e) { location.href = u; }
+    try { if (window.liff && liff.openWindow) liff.openWindow({ url: u, external: true }); else window.open(u, '_blank'); } catch (e) { /* ลองวิธีถัดไป */ }
+    // ถ้าผ่านไปแล้วหน้านี้ยังอยู่ตรงหน้า (ไม่ได้ถูกสลับไปเบราว์เซอร์อื่น) ให้โหลด URL เดิมซ้ำ — LINE จะเปิดเบราว์เซอร์ภายนอกให้เมื่อ URL มี openExternalBrowser=1
+    setTimeout(() => { if (!document.hidden) { try { location.href = u; } catch (e) { /* ignore */ } } }, 1200);
   }
   async function copyLink() {
     const u = location.href.replace(/([?&])openExternalBrowser=1&?/, '$1').replace(/[?&]$/, '');
@@ -407,6 +415,43 @@ button:focus-visible,input:focus-visible{outline:3px solid #8DA2FF;outline-offse
     catch (e) { torchOn = false; $('torchBtn').setAttribute('aria-pressed', 'false'); }
   }
 
+  // ═════════ ถ่ายรูป QR ด้วยแอปกล้องของมือถือ (ใช้ได้แม้ WebView ของ LINE ไม่ให้สิทธิ์กล้อง) ═════════
+  async function loadBitmap(file) {
+    if (window.createImageBitmap) { try { return await createImageBitmap(file); } catch (e) { /* ลองวิธีถัดไป */ } }
+    return await new Promise((resolve, reject) => {
+      const u = URL.createObjectURL(file), im = new Image();
+      im.onload = () => { URL.revokeObjectURL(u); resolve(im); }; im.onerror = () => { URL.revokeObjectURL(u); reject(new Error('เปิดไฟล์รูปไม่ได้')); };
+      im.src = u;
+    });
+  }
+  async function decodePhoto(file) {
+    const bmp = await loadBitmap(file);
+    const W = bmp.width || bmp.naturalWidth, H = bmp.height || bmp.naturalHeight;
+    if (!detector && !jsqrReady) await prepareDetector();
+    let dt = detector;
+    if (!dt && 'BarcodeDetector' in window) { try { dt = new BarcodeDetector({ formats: ['qr_code', 'code_128'] }); } catch (e) { dt = null; } }
+    if (dt) { try { const r = await dt.detect(bmp); if (r && r.length) return String(r[0].rawValue || ''); } catch (e) { /* ใช้ jsQR ต่อ */ } }
+    if (!jsqrReady) jsqrReady = typeof jsQR === 'function' || await loadScriptOnce('https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js') || await loadScriptOnce('https://cdnjs.cloudflare.com/ajax/libs/jsQR/1.4.0/jsQR.min.js');
+    if (typeof jsQR !== 'function') throw new Error('ตัวอ่าน QR โหลดไม่สำเร็จ — ตรวจอินเทอร์เน็ตแล้วลองใหม่ หรือกรอกรหัสด้วยมือ');
+    const cv = document.createElement('canvas'); const cx = cv.getContext('2d', { willReadFrequently: true });
+    for (const maxW of [1280, 800, 1800, 520]) {   // ลองหลายขนาด — บางภาพอ่านได้ชัดกว่าเมื่อย่อ
+      const w = Math.min(maxW, W), h = Math.round(w * H / W); cv.width = w; cv.height = h; cx.drawImage(bmp, 0, 0, w, h);
+      const im = cx.getImageData(0, 0, w, h); const r = jsQR(im.data, w, h, { inversionAttempts: 'attemptBoth' });
+      if (r && r.data) return String(r.data);
+    }
+    return '';
+  }
+  async function onPhoto(file) {
+    if (!file || busy) return; busy = true; state = 'looking';
+    render({ kind: 'loading', label: 'กำลังอ่านรหัสจากรูป' });
+    let raw = '';
+    try { raw = await decodePhoto(file); }
+    catch (e) { busy = false; showError('อ่านรูปไม่สำเร็จ', (e && e.message) || 'ลองถ่ายใหม่', null, 'bad'); return; }
+    busy = false;
+    if (!raw) { showError('อ่านรหัสจากรูปไม่ได้', 'ถ่ายใหม่ให้ QR อยู่กลางภาพ ชัด ไม่สะท้อนแสง และอยู่ใกล้พอ — หรือกรอกรหัสด้วยมือ', null, 'bad'); return; }
+    state = 'idle'; onRaw(raw);
+  }
+
   // ═════════ จัดการรหัสที่อ่านได้ ═════════
   function onRaw(raw) {
     const s = String(raw).toUpperCase();
@@ -479,7 +524,7 @@ button:focus-visible,input:focus-visible{outline:3px solid #8DA2FF;outline-offse
   function render(r) {
     const el = $('result');
     $('paneScan').classList.add('busy');
-    if (r.kind === 'loading') { el.innerHTML = `<div class="res"><div class="banner" style="background:#EEF0F8;color:var(--muted)"><i class="fa-solid fa-circle-notch fa-spin"></i> กำลังตรวจรหัส ${esc(r.code)}…</div></div>`; return; }
+    if (r.kind === 'loading') { el.innerHTML = `<div class="res"><div class="banner" style="background:#EEF0F8;color:var(--muted)"><i class="fa-solid fa-circle-notch fa-spin"></i> ${esc(r.label || ('กำลังตรวจรหัส ' + r.code))}…</div></div>`; return; }
     if (r.kind === 'error') {
       el.innerHTML = `<div class="res error"><div class="banner">❌ ${esc(r.title)}</div><div class="body">${r.msg ? `<div class="msg" style="margin-top:0">${esc(r.msg)}</div>` : ''}${r.code ? `<div class="chips"><span class="chip code">${esc(r.code)}</span></div>` : ''}<div class="act"><button class="btn block" type="button" id="nextBtn">สแกนรายการถัดไป</button></div></div></div>`;
     } else if (r.kind === 'used') {
@@ -538,6 +583,8 @@ button:focus-visible,input:focus-visible{outline:3px solid #8DA2FF;outline-offse
   // ═════════ เหตุการณ์ ═════════
   $('tabScan').onclick = () => setTab('scan'); $('tabFind').onclick = () => setTab('find');
   $('veilBtn').onclick = () => startCamera();
+  $('photoBtn').onclick = () => { const f = $('photoIn'); f.value = ''; f.click(); };
+  $('photoIn').onchange = (ev) => { const f = ev.target.files && ev.target.files[0]; if (f) onPhoto(f); };
   $('veilBtn2').onclick = openExternal; $('veilBtn3').onclick = copyLink;
   $('flipBtn').onclick = () => { facing = facing === 'environment' ? 'user' : 'environment'; startCamera(); };
   $('torchBtn').onclick = toggleTorch;
