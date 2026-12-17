@@ -35,7 +35,7 @@
        ทุกครั้งที่ปล่อยโค้ดใหม่: แก้ "build" ใน version.json (และ APP_BUILD ด้านล่างให้ตรงกัน) + เขียน notes ว่ามีอะไรใหม่
        สมาชิกที่เปิดแอปค้างไว้จะเห็นปุ่มกระพริบด้านบน → แตะดูรายการใหม่ → กด "อัปเดตเดี๋ยวนี้" */
     (function () {
-        var APP_BUILD = '2026-12-09.5';
+        var APP_BUILD = '2026-12-17.1';
         var SEEN_KEY = 'app_build_seen';
         var FIRST_MS = Number(window.__APP_UPDATE_FIRST_MS) >= 0 ? Number(window.__APP_UPDATE_FIRST_MS) : 6000;
         var EVERY_MS = Number(window.__APP_UPDATE_EVERY_MS) > 0 ? Number(window.__APP_UPDATE_EVERY_MS) : 10 * 60 * 1000;
@@ -2279,7 +2279,38 @@
 
                         <div class="bg-white rounded-3xl shadow-lg p-5 border border-gray-100">
                             <p class="text-sm font-bold text-slate-700 mb-3">กรุณาเลือกสถานะของท่าน *</p>
-                            <div class="bg-sky-50 border border-sky-200 rounded-2xl p-3 mb-3 text-[11px] text-sky-900 leading-relaxed" data-testid="status-guide">
+                            <!-- 💡 ระบบแนะนำสถานะจากข้อมูลโฉนดของบ้าน (ชื่อตรง+ชื่อเดียว→เจ้าของบ้าน · หลายชื่อ→เจ้าของร่วม · ไม่พบชื่อ→ผู้อาศัย/ผู้เช่า) -->
+                            <div v-if="statusSuggestEff" data-testid="status-suggest" :data-kind="statusSuggestEff.kind" class="rounded-2xl p-3 mb-3 text-[11px] leading-relaxed border"
+                                 :class="statusSuggestEff.kind === 'match' ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : (statusSuggestEff.kind === 'ask' ? 'bg-amber-50 border-amber-200 text-amber-900' : 'bg-orange-50 border-orange-200 text-orange-900')">
+                                <template v-if="statusSuggestEff.kind === 'match'">
+                                    <div class="font-bold text-xs">✅ ระบบพบชื่อของท่านในโฉนดบ้านเลขที่ {{ statusCheckResult.profile?.house_no }}</div>
+                                    <div class="mt-1">ชื่อในโฉนด: <b>{{ statusSuggestEff.matched_name }}</b></div>
+                                    <div class="mt-0.5">{{ statusSuggestEff.owner_count > 1 ? 'โฉนดนี้มี ' + statusSuggestEff.owner_count + ' ชื่อ' : 'โฉนดนี้มีชื่อเดียว' }} → แนะนำ <b>{{ statusSuggestEff.status }}</b></div>
+                                    <button v-if="selectedStatus !== statusSuggestEff.status" type="button" @click="pickStatus(statusSuggestEff.status)" data-testid="status-suggest-pick"
+                                            class="mt-2 px-3 py-1.5 rounded-xl bg-emerald-600 text-white font-bold text-[11px]">เลือก “{{ statusSuggestEff.status }}” ตามที่แนะนำ</button>
+                                    <div v-else class="mt-1.5 font-bold text-emerald-700">เลือกให้แล้ว ตรวจสอบแล้วกด “ยืนยันสถานะ” ด้านล่าง</div>
+                                </template>
+                                <template v-else-if="statusSuggestEff.kind === 'ask'">
+                                    <div class="font-bold text-xs">🔎 พบชื่อใกล้เคียงในโฉนด — ใช่ท่านหรือไม่?</div>
+                                    <div class="mt-1">ชื่อในโฉนด: <b>{{ statusSuggestEff.matched_name }}</b></div>
+                                    <div>ชื่อที่ท่านลงทะเบียนไว้: <b>{{ statusCheckResult.profile?.fullname || statusCheckResult.profile?.line_name || '—' }}</b></div>
+                                    <div class="text-[10px] mt-0.5 opacity-80">อาจพิมพ์ผิดเล็กน้อย นิติบุคคลจะตรวจสอบและแก้ชื่อให้ตรงกับโฉนด</div>
+                                    <div class="flex gap-2 mt-2">
+                                        <button type="button" @click="closeAck = 'yes'; pickStatus(statusSuggestEff.status)" data-testid="status-close-yes" class="flex-1 px-3 py-1.5 rounded-xl bg-emerald-600 text-white font-bold text-[11px]">✅ ใช่ นั่นคือฉัน</button>
+                                        <button type="button" @click="closeAck = 'no'" data-testid="status-close-no" class="flex-1 px-3 py-1.5 rounded-xl bg-white border border-amber-300 text-amber-800 font-bold text-[11px]">❌ ไม่ใช่ฉัน</button>
+                                    </div>
+                                </template>
+                                <template v-else>
+                                    <div class="font-bold text-xs">ℹ️ ไม่พบชื่อของท่านในโฉนดบ้านเลขที่ {{ statusCheckResult.profile?.house_no }}</div>
+                                    <div class="mt-1">เจ้าของบ้าน/เจ้าของร่วม ใช้ได้เฉพาะผู้ที่มีชื่อในโฉนด — ถ้าท่านเป็นสามี ภรรยา แฟน หรือญาติของเจ้าของ เลือก <b>ผู้อาศัย</b> · ถ้าเช่าบ้านอยู่ เลือก <b>ผู้เช่า</b></div>
+                                    <div class="flex gap-2 mt-2">
+                                        <button type="button" @click="pickStatus('ผู้อาศัย')" data-testid="status-none-resident" class="flex-1 px-3 py-1.5 rounded-xl bg-orange-500 text-white font-bold text-[11px]">🧑 ฉันเป็นญาติ/คู่สมรส</button>
+                                        <button type="button" @click="pickStatus('ผู้เช่า')" data-testid="status-none-tenant" class="flex-1 px-3 py-1.5 rounded-xl bg-white border border-orange-300 text-orange-800 font-bold text-[11px]">🔑 ฉันเช่าบ้าน</button>
+                                    </div>
+                                    <div class="text-[10px] mt-1.5 opacity-80">ถ้าชื่อของท่านอยู่ในโฉนดจริง แต่ชื่อที่ลงทะเบียนไว้ไม่ตรง ให้เลือกเจ้าของบ้าน/เจ้าของร่วมแล้วแจ้งนิติบุคคลตรวจสอบได้</div>
+                                </template>
+                            </div>
+                            <div v-show="!statusSuggestEff || statusSuggestEff.kind === 'ask'" class="bg-sky-50 border border-sky-200 rounded-2xl p-3 mb-3 text-[11px] text-sky-900 leading-relaxed" data-testid="status-guide">
                                 <div class="font-bold text-xs">💡 ไม่แน่ใจเลือกแบบไหน? ถามตัวเองข้อเดียว</div>
                                 <div class="font-bold my-1">“ชื่อของท่านอยู่ในโฉนดที่ดินของบ้านหลังนี้หรือไม่?”</div>
                                 <ul class="space-y-1">
@@ -2290,12 +2321,15 @@
                                 <div class="mt-1.5 text-sky-700">เลือกเจ้าของบ้าน/เจ้าของร่วมได้เฉพาะผู้ที่มีชื่อในโฉนดเท่านั้น ถ้าชื่อไม่ตรง นิติบุคคลจะส่งกลับให้เลือกใหม่</div>
                             </div>
                             <div class="space-y-2">
-                                <button v-for="opt in statusOptions" :key="opt.value" type="button" :disabled="slotFull(opt.value)" @click="selectedStatus = opt.value"
+                                <button v-for="opt in statusOptions" :key="opt.value" type="button" :disabled="slotFull(opt.value)" @click="pickStatus(opt.value)"
                                         class="w-full text-left p-3.5 rounded-2xl border-2 transition-all flex items-start gap-3"
                                         :class="[selectedStatus === opt.value ? 'border-teal-500 bg-teal-50' : 'border-gray-200 bg-gray-50', slotFull(opt.value) ? 'opacity-60 cursor-not-allowed' : '']">
                                     <span class="text-xl flex-shrink-0">{{ opt.icon }}</span>
                                     <div class="flex-1">
-                                        <div class="text-sm font-bold" :class="selectedStatus === opt.value ? 'text-teal-700' : 'text-slate-700'">{{ opt.value }}</div>
+                                        <div class="text-sm font-bold" :class="selectedStatus === opt.value ? 'text-teal-700' : 'text-slate-700'">{{ opt.value }}
+                                            <span v-if="statusSuggestEff && statusSuggestEff.kind === 'match' && statusSuggestEff.status === opt.value" data-testid="status-suggest-badge" class="ml-1 text-[10px] font-bold text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded-md">⭐ ระบบแนะนำ</span>
+                                        </div>
+                                        <div v-if="opt.tag" class="text-[11px] font-bold text-slate-600 mt-0.5" data-testid="status-opt-tag">{{ opt.tag }}</div>
                                         <div class="text-[11px] text-slate-400 mt-0.5">{{ opt.desc }}</div>
                                         <div v-if="slotInfo(opt.value)" class="text-[11px] mt-1 font-bold" :class="slotFull(opt.value) ? 'text-rose-500' : 'text-slate-400'">
                                             {{ slotFull(opt.value) ? '🚫 มีผู้ยืนยันครบแล้ว (' + slotInfo(opt.value).used + '/' + slotInfo(opt.value).max + ') — หากข้อมูลไม่ถูกต้องให้ติดต่อนิติบุคคล' : 'ยืนยันแล้ว ' + slotInfo(opt.value).used + '/' + slotInfo(opt.value).max + ' ท่าน' }}
@@ -2353,7 +2387,10 @@
                                               class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm outline-none resize-none focus:ring-2 focus:ring-rose-300"></textarea>
                                     <p class="text-[11px] text-slate-400">ระบบจะบันทึกและแจ้งแอดมินให้ตรวจสอบ ท่านยังยืนยันสถานะต่อได้เลย</p>
                                 </div>
-                                <div v-if="nameChoice === 'correct' && ownerNoneMatch" class="bg-amber-50 border border-amber-200 rounded-2xl p-3 text-[11px] text-amber-700 slide-up">
+                                <div v-if="nameChoice === 'correct' && ownerCloseMatch" data-testid="owner-close-note" class="bg-amber-50 border border-amber-200 rounded-2xl p-3 text-[11px] text-amber-700 slide-up">
+                                    🔎 ชื่อที่ท่านลงทะเบียนไว้ (<b>{{ statusCheckResult.profile?.fullname || statusCheckResult.profile?.line_name || '—' }}</b>) <b>ใกล้เคียง</b>กับชื่อในโฉนด (<b>{{ ownerCloseMatch.member_close_name || ownerCloseMatch.full_name }}</b>) น่าจะพิมพ์ผิดเล็กน้อย นิติบุคคลจะตรวจสอบและแก้ชื่อให้ตรงกัน
+                                </div>
+                                <div v-else-if="nameChoice === 'correct' && ownerNoneMatch" class="bg-amber-50 border border-amber-200 rounded-2xl p-3 text-[11px] text-amber-700 slide-up">
                                     ℹ️ ชื่อที่ท่านลงทะเบียนไว้ (<b>{{ statusCheckResult.profile?.fullname || statusCheckResult.profile?.line_name || '—' }}</b>) ไม่ตรงกับชื่อในโฉนด นิติบุคคลจะตรวจสอบเพิ่มเติมก่อนอนุมัติ
                                 </div>
                             </div>
@@ -7465,7 +7502,7 @@ ${tl ? `<table class="tl"><tr><th>#</th><th>เวลา</th><th>ผู้ดำ
 
                     // ─── ยืนยันสถานะการอยู่อาศัย (ใน tab profile) ───
                     statusCheckLoading: false, statusCheckResult: null,
-                    selectedStatus: '', statusConfirming: false,
+                    selectedStatus: '', statusConfirming: false, statusPicked: false, closeAck: '', adviceAck: {},
                     // 🏘️ ตรวจชื่อเจ้าของ/เลขโฉนดจากทะเบียนที่ดิน (เฉพาะเจ้าของบ้าน/เจ้าของร่วม)
                     ownerInfo: null, ownerInfoError: false,
                     nameChoice: '', correctName: '', nameNote: '',
@@ -7474,13 +7511,13 @@ ${tl ? `<table class="tl"><tr><th>#</th><th>เวลา</th><th>ผู้ดำ
                     // คำอธิบายสถานะ — ใช้ตรงกับ Flex ที่ระบบส่งให้สมาชิก/เจ้าของบ้าน (สมาชิกเคยสับสนระหว่างเจ้าของกับผู้อาศัย)
                     //   claim = ประโยคที่ให้สมาชิกยืนยันซ้ำก่อนส่ง ({h} = บ้านเลขที่)
                     statusOptions: [
-                        { value: 'เจ้าของบ้าน', icon: '🏠', desc: 'ผู้ที่มีชื่ออยู่ในโฉนดที่ดินของบ้านหลังนี้ (เป็นเจ้าของคนเดียว) — ชื่อต้องตรงกับโฉนด',
+                        { value: 'เจ้าของบ้าน', icon: '🏠', tag: 'มีชื่อในโฉนด · ชื่อเดียว', desc: 'ผู้ที่มีชื่ออยู่ในโฉนดที่ดินของบ้านหลังนี้ (เป็นเจ้าของคนเดียว) — ชื่อต้องตรงกับโฉนด',
                           claim: 'ท่านมีชื่ออยู่ในโฉนดที่ดินของบ้านเลขที่ {h}', next: '📜 ระบบจะให้ตรวจชื่อของท่านกับข้อมูลโฉนดด้านล่าง' },
-                        { value: 'เจ้าของร่วม', icon: '👥', desc: 'ผู้ที่มีชื่ออยู่ในโฉนดที่ดินของบ้านหลังนี้ร่วมกับเจ้าของคนอื่น — ชื่อต้องตรงกับโฉนด',
+                        { value: 'เจ้าของร่วม', icon: '👥', tag: 'มีชื่อในโฉนด · มีชื่อคนอื่นด้วย', desc: 'ผู้ที่มีชื่ออยู่ในโฉนดที่ดินของบ้านหลังนี้ร่วมกับเจ้าของคนอื่น — ชื่อต้องตรงกับโฉนด',
                           claim: 'ท่านมีชื่ออยู่ในโฉนดที่ดินของบ้านเลขที่ {h} ร่วมกับเจ้าของคนอื่น', next: '📜 ระบบจะให้ตรวจชื่อของท่านกับข้อมูลโฉนดด้านล่าง' },
-                        { value: 'ผู้อาศัย', icon: '🧑', desc: 'สามี ภรรยา แฟน หรือญาติพี่น้องของเจ้าของ ที่อยู่บ้านเดียวกัน — ไม่มีชื่ออยู่ในโฉนด',
+                        { value: 'ผู้อาศัย', icon: '🧑', tag: 'ญาติ/คู่สมรสของเจ้าของ · ไม่มีชื่อในโฉนด', desc: 'สามี ภรรยา แฟน หรือญาติพี่น้องของเจ้าของ ที่อยู่บ้านเดียวกัน — ไม่มีชื่ออยู่ในโฉนด',
                           claim: 'ท่านเป็นสามี ภรรยา แฟน หรือญาติพี่น้องของเจ้าของ อยู่บ้านเลขที่ {h} และไม่มีชื่ออยู่ในโฉนด' },
-                        { value: 'ผู้เช่า', icon: '🔑', desc: 'ผู้ที่เช่าบ้านหลังนี้จากเจ้าของบ้าน',
+                        { value: 'ผู้เช่า', icon: '🔑', tag: 'เช่าบ้านจากเจ้าของ · ไม่มีชื่อในโฉนด', desc: 'ผู้ที่เช่าบ้านหลังนี้จากเจ้าของบ้าน',
                           claim: 'ท่านเช่าบ้านเลขที่ {h} จากเจ้าของบ้าน' },
                     ],
                     // 👨‍👩‍👧‍👦 สมาชิกบ้านเดียวกัน + แจ้งลบสมาชิก (หน้ายืนยันสิทธิ์)
@@ -7924,6 +7961,21 @@ ${tl ? `<table class="tl"><tr><th>#</th><th>เวลา</th><th>ผู้ดำ
                 isOwnerStatusSel() { return this.selectedStatus === 'เจ้าของบ้าน' || this.selectedStatus === 'เจ้าของร่วม'; },
                 ownerList() { return (this.ownerInfo && this.ownerInfo.owners) || []; },
                 ownerNoneMatch() { return this.ownerList.length > 0 && this.ownerList.every(o => !o.member_matches); },
+                // ชื่อใกล้เคียง (พิมพ์ผิดเล็กน้อย) — ไม่นับเป็นตรง แต่แจ้งให้สมาชิก/แอดมินรู้
+                ownerCloseMatch() { return this.ownerList.find(o => !o.member_matches && o.member_level === 'close') || null; },
+                // 💡 คำแนะนำสถานะจากโฉนด: match = ชื่ออยู่ในโฉนด · ask = ชื่อใกล้เคียง (ถามสมาชิก) · none = ไม่พบชื่อ · null = ไม่มีข้อมูลให้เทียบ
+                statusSuggestEff() {
+                    const sg = this.ownerInfo && this.ownerInfo.suggest;
+                    if (!sg || !sg.status || !sg.reason || sg.reason === 'nodata') return null;
+                    const base = { matched_name: sg.matched_name || '', owner_count: sg.owner_count || 0, score: sg.score || 0 };
+                    if (sg.reason === 'exact') return { ...base, kind: 'match', status: sg.status };
+                    if (sg.reason === 'close') {
+                        if (this.closeAck === 'yes') return { ...base, kind: 'match', status: sg.status };
+                        if (this.closeAck === 'no') return { ...base, kind: 'none', status: 'ผู้อาศัย' };
+                        return { ...base, kind: 'ask', status: sg.status };
+                    }
+                    return { ...base, kind: 'none', status: 'ผู้อาศัย' };
+                },
                 lockedNeedsCheck() { return !!(this.statusCheckResult?.profile?.status_confirmed && this.ownerInfo && this.ownerInfo.needs_name_check); },
                 lockedCheckReady() {
                     if (this.ownerList.length > 0) return this.nameChoice === 'correct' || (this.nameChoice === 'wrong' && this.correctName.trim().length >= 3);
@@ -13081,10 +13133,62 @@ ${tl ? `<table class="tl"><tr><th>#</th><th>เวลา</th><th>ผู้ดำ
                         const d = await res.json();
                         if (!res.ok) throw new Error(d.error || 'โหลดข้อมูลโฉนดไม่สำเร็จ');
                         this.ownerInfo = d;
+                        this.applySuggestDefault();
                     } catch (e) {
                         console.warn('loadOwnerInfo', e);
                         this.ownerInfo = null; this.ownerInfoError = true;
                     }
+                },
+
+                pickStatus(v) { this.selectedStatus = v; this.statusPicked = true; },
+                // ถ้าสมาชิกยังไม่ได้เลือกเอง และชื่อตรงกับโฉนด → เลือกสถานะที่แนะนำไว้ให้ (สมาชิกแก้ได้)
+                applySuggestDefault() {
+                    const sg = this.ownerInfo && this.ownerInfo.suggest;
+                    if (this.statusPicked || !sg || sg.reason !== 'exact' || !sg.status) return;
+                    if (this.statusCheckResult?.profile?.status_confirmed) return;
+                    if (this.slotFull(sg.status)) return;
+                    this.selectedStatus = sg.status;
+                },
+                // 🧭 ก่อนยืนยัน: เทียบสิ่งที่เลือกกับข้อมูลโฉนด ถ้าไม่สอดคล้องให้ถามย้ำ (ไม่บังคับ — สมาชิกยืนยันตามเดิมได้)
+                // คืน true = ไปต่อ · false = กลับไปแก้ที่หน้าจอ
+                async statusAdvice() {
+                    const sg = this.statusSuggestEff;
+                    const sel = this.selectedStatus;
+                    if (!sg || !sel || this.adviceAck[sel]) return true;
+                    const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+                    const house = esc(this.statusCheckResult?.profile?.house_no || '');
+                    const isOwnerSel = sel === 'เจ้าของบ้าน' || sel === 'เจ้าของร่วม';
+                    const box = (t) => '<div data-testid="status-advice" style="text-align:left;font-size:13px;line-height:1.6">' + t + '</div>';
+                    if (sg.kind === 'ask') {
+                        if (!isOwnerSel) return true;
+                        const r = await Swal.fire({ icon: 'question', title: 'ชื่อใกล้เคียงกับในโฉนด', showDenyButton: true, showCancelButton: true,
+                            html: box('ในโฉนดมีชื่อ <b>' + esc(sg.matched_name) + '</b><br>ท่านลงทะเบียนไว้ว่า <b>' + esc(this.statusCheckResult?.profile?.fullname || this.statusCheckResult?.profile?.line_name || '—') + '</b><br>ใช่ท่านหรือไม่?'),
+                            confirmButtonText: 'ใช่ นั่นคือฉัน', denyButtonText: 'ไม่ใช่ฉัน', cancelButtonText: 'กลับไปแก้', confirmButtonColor: '#059669' });
+                        if (r.isConfirmed) { this.closeAck = 'yes'; return this.statusAdvice(); }
+                        if (r.isDenied) { this.closeAck = 'no'; this.pickStatus('ผู้อาศัย'); return false; }
+                        return false;
+                    }
+                    if (sg.kind === 'none' && isOwnerSel) {
+                        const r = await Swal.fire({ icon: 'warning', title: 'ไม่พบชื่อของท่านในโฉนด', showDenyButton: true, showCancelButton: true,
+                            html: box('ในโฉนดบ้านเลขที่ ' + house + ' ไม่มีชื่อของท่าน<br>เจ้าของบ้าน/เจ้าของร่วม ใช้ได้เฉพาะผู้ที่มีชื่อในโฉนด<br><br>ถ้าท่านเป็นสามี ภรรยา แฟน หรือญาติของเจ้าของ ให้เลือก <b>ผู้อาศัย</b>'),
+                            confirmButtonText: 'เลือก “ผู้อาศัย” แทน', denyButtonText: 'ชื่อฉันอยู่ในโฉนดจริง', cancelButtonText: 'กลับไปแก้', confirmButtonColor: '#ea580c' });
+                        if (r.isConfirmed) { this.pickStatus('ผู้อาศัย'); return false; }
+                        if (r.isDenied) { this.adviceAck[sel] = true; return true; }
+                        return false;
+                    }
+                    if (sg.kind === 'match' && sg.status !== sel) {
+                        const ownerTypeOnly = isOwnerSel;   // เลือกเจ้าของแล้ว แต่ผิดประเภท (ชื่อเดียว/หลายชื่อ)
+                        const why = ownerTypeOnly
+                            ? 'ชื่อของท่านอยู่ในโฉนดที่มี ' + (sg.owner_count > 1 ? sg.owner_count + ' ชื่อ → <b>เจ้าของร่วม</b>' : 'ชื่อเดียว → <b>เจ้าของบ้าน</b>')
+                            : 'ระบบพบชื่อของท่านอยู่ในโฉนดบ้านเลขที่ ' + house + ' ซึ่งหมายถึงท่านเป็น <b>' + esc(sg.status) + '</b>';
+                        const r = await Swal.fire({ icon: 'question', title: 'ระบบแนะนำ “' + esc(sg.status) + '”', showCancelButton: true,
+                            html: box(why + '<br><br>ต้องการเปลี่ยนเป็น “' + esc(sg.status) + '” หรือไม่?'),
+                            confirmButtonText: 'เปลี่ยนเป็น “' + esc(sg.status) + '”', cancelButtonText: 'ใช้ “' + esc(sel) + '” ต่อ', confirmButtonColor: '#059669' });
+                        if (r.isConfirmed) { this.pickStatus(sg.status); return false; }
+                        if (r.dismiss === Swal.DismissReason.cancel) { this.adviceAck[sel] = true; return true; }
+                        return false;
+                    }
+                    return true;
                 },
 
                 // ✅ กดปุ่มยืนยัน → สรุปความหมายสถานะให้อ่านซ้ำก่อน (กันเลือกผิด เพราะยืนยันได้ครั้งเดียว)
@@ -13092,6 +13196,7 @@ ${tl ? `<table class="tl"><tr><th>#</th><th>เวลา</th><th>ผู้ดำ
                     if (!this.selectedStatus) return;
                     if (this.isOwnerStatusSel && this.ownerInfoError) return Swal.fire('', 'ยังโหลดข้อมูลโฉนดไม่ได้ กรุณากดโหลดใหม่ก่อน', 'warning');
                     if (!this.nameCheckReady) return Swal.fire('', 'กรุณาตรวจสอบชื่อเจ้าของและเลขโฉนดก่อน', 'warning');
+                    if (!(await this.statusAdvice())) return;
                     const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
                     const o = this.statusOptions.find(x => x.value === this.selectedStatus) || {};
                     const claim = String(o.claim || '').replace('{h}', this.statusCheckResult?.profile?.house_no || '');
