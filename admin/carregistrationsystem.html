@@ -211,6 +211,16 @@
             </button>
         </div>
 
+        <!-- 🔎 ตัวกรองรายการ (สถานะกล้อง / ประเภทรถ / ค่าส่วนกลาง / วันหมดอายุ) -->
+        <div id="filterBar" data-testid="filter-bar" class="hidden w-full glass-panel rounded-2xl p-3 shadow-sm">
+            <div id="filterGroups" class="space-y-2"></div>
+            <div class="flex flex-wrap items-center gap-2 mt-3 pt-2 border-t border-slate-200 dark:border-slate-700">
+                <span id="filterResult" data-testid="filter-result" class="text-xs text-slate-500 dark:text-slate-400"></span>
+                <button id="filterClear" data-testid="filter-clear" onclick="clearCarFilters()" class="hidden ml-auto px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-600 click-scale">✕ ล้างตัวกรอง</button>
+                <button onclick="exportShownCars()" data-testid="filter-export" class="ml-auto px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100 click-scale">⬇️ ส่งออก CSV (ตามที่แสดง)</button>
+            </div>
+        </div>
+
         <!-- Admin Auth Container -->
         <div id="adminAuthContainer" class="hidden w-full flex flex-col items-center justify-center py-8 animate-fade-in-up">
             <div class="glass-panel p-8 rounded-3xl shadow-sm border border-slate-200 dark:border-slate-700 text-center max-w-sm w-full">
@@ -662,6 +672,11 @@
         // GLOBAL STATE
         let currentView = 'active'; 
         let allCarsData = [];
+        // 🟢 แก้บั๊กสลับแท็บแล้วข้อมูลผิดหน้า (ทะเบียน "undefined" / บ้าน "-"):
+        // allCarsData เป็นตัวแปรเดียวที่ทุกแท็บใช้ร่วมกัน แต่แคช isLoaded แยกตามแท็บ → กลับมาแท็บเดิมแล้วได้ข้อมูลของแท็บอื่น
+        // จึงเก็บข้อมูลแยกตามแท็บ และคืนค่าให้ถูกชุดทุกครั้งที่ใช้แคช
+        const viewDataCache = {};
+        const viewCacheKey = (v) => (v === 'house_stats' ? 'active' : v);
         let pendingRequestsData = [];
         let allRegistrationsData = [];
         // 🟢 Caching เพื่อลดแบนด์วิดท์
@@ -838,7 +853,7 @@
             const cand = (allCarsData || []).filter(c => c.list_type === 'allowlist').map(c => ({ c, d: getDebt(c.house_number) })).filter(x => x.d && x.d.state === 'debt' && !x.d.exempt);
             const houses = new Set(cand.map(x => houseKey(x.c.house_number)));
             el.innerHTML = cand.length
-                ? `💰 เข้าเกณฑ์บล็อก (ค้าง ≥ ${DEBT_BLOCK_MONTHS} เดือน): <b class="text-rose-600">${cand.length} คัน</b> จาก ${houses.size} บ้าน <span class="opacity-70">— กด "ตรวจสอบรถ" เพื่อดูรายการและสั่งงาน</span>`
+                ? `💰 เข้าเกณฑ์บล็อก (ค้าง ≥ ${DEBT_BLOCK_MONTHS} เดือน) ในรายการที่โหลด: <b class="text-rose-600">${cand.length} คัน</b> จาก ${houses.size} บ้าน <button onclick="setCarFilter('debt','debt')" class="underline font-bold text-indigo-600 dark:text-indigo-300">ดูทั้งหมดในฐานข้อมูล</button> <span class="opacity-70">· กด "ตรวจสอบรถ" เพื่อสั่งงาน</span>`
                 : `💰 ไม่มีรถในรายการที่โหลดเข้าเกณฑ์บล็อก (ค้าง ≥ ${DEBT_BLOCK_MONTHS} เดือน)`;
         }
 
@@ -961,6 +976,122 @@
         };
 
         new MutationObserver(scheduleDebtBadges).observe(carList, { childList: true });   // การ์ดใหม่ทุกครั้ง → เติมป้ายค้างชำระ
+
+
+        // ═══════════════════════════════════════════════════════════════════
+        // 🔎 ตัวกรองรายการรถ: สถานะกล้อง · ประเภทรถ · ค่าส่วนกลาง · วันหมดอายุ
+        // เมื่อเปิดตัวกรอง ระบบจะดึงจาก "ทั้งฐานข้อมูล" (ไม่จำกัดแค่ 300 รายการที่โหลดมาแสดงปกติ)
+        // ═══════════════════════════════════════════════════════════════════
+        const CAR_FILTER_DEFAULT = { sync: 'all', type: 'all', debt: 'all', expiry: 'all' };
+        const CAR_FILTER_GROUPS = [
+            { key: 'sync', label: 'สถานะกล้อง', opts: [['all', 'ทั้งหมด'], ['waiting', '⏳ รอลงกล้อง'], ['synced', '✅ ลงกล้องแล้ว'], ['nosync', '🏍️ ไม่ซิงค์กล้อง']] },
+            { key: 'type', label: 'ประเภทรถ', opts: [['all', 'ทั้งหมด'], ['car', '🚗 รถยนต์'], ['moto', '🏍️ มอเตอร์ไซค์']] },
+            { key: 'debt', label: 'ค่าส่วนกลาง', opts: [['all', 'ทั้งหมด'], ['debt', '⚠️ ค้าง ≥ 3 เดือน'], ['some', 'ค้าง 1–2 เดือน'], ['ok', '✓ ไม่ค้าง'], ['nodata', 'ไม่มีข้อมูล']] },
+            { key: 'expiry', label: 'วันหมดอายุ', opts: [['all', 'ทั้งหมด'], ['expired', 'หมดอายุแล้ว'], ['soon7', 'ภายใน 7 วัน'], ['soon30', 'ภายใน 30 วัน']] },
+        ];
+        // แต่ละแท็บใช้ตัวกรองได้ไม่เท่ากัน (deleted_cars ไม่มีสถานะกล้อง/วันหมดอายุที่ใช้กรอง)
+        const CAR_FILTER_VIEWS = { active: ['sync', 'type', 'debt', 'expiry'], expiring_soon: ['sync', 'type', 'debt'], deleted: ['type', 'debt'] };
+        let carFilters = Object.assign({}, CAR_FILTER_DEFAULT), filterCounts = null, filterCountsLoading = false, filterSeq = 0, lastShownCars = [];
+
+        const filterGroupsHere = () => CAR_FILTER_VIEWS[currentView] || [];
+        const activeCarFilters = () => filterGroupsHere().filter(k => carFilters[k] !== 'all');
+        const isMotoRow = (c) => !!(c.province && c.province.includes('(มอไซค์)'));
+        const ymdAddDays = (ymd, n) => { const [y, m, d] = ymd.split('-').map(Number); const t = new Date(Date.UTC(y, m - 1, d + n)); return t.toISOString().slice(0, 10); };
+
+        async function loadFilterCounts() {
+            if (filterCounts || filterCountsLoading) return;
+            filterCountsLoading = true;
+            try {
+                const base = () => supabaseClient.from('allowed_cars').select('id', { count: 'exact', head: true }).neq('status', 'pending_delete');
+                const [all, waiting, synced, nosync, moto] = await Promise.all([
+                    base(), base().in('status', ['pending', 'pending_update']), base().eq('status', 'synced'), base().eq('status', 'ignore_sync'), base().ilike('province', '%(มอไซค์)%'),
+                ]);
+                if ([all, waiting, synced, nosync, moto].some(r => r.error || r.count == null)) return;
+                filterCounts = { sync: { all: all.count, waiting: waiting.count, synced: synced.count, nosync: nosync.count }, type: { all: all.count, car: all.count - moto.count, moto: moto.count } };
+            } catch (e) { console.warn('loadFilterCounts:', e); }
+            finally { filterCountsLoading = false; }
+            renderFilterBar();
+        }
+
+        function renderFilterBar() {
+            const bar = document.getElementById('filterBar'); if (!bar) return;
+            const groups = filterGroupsHere();
+            bar.classList.toggle('hidden', !groups.length);
+            if (!groups.length) return;
+            if (currentView === 'active' && !filterCounts) loadFilterCounts();
+            const chipOn = 'bg-indigo-600 text-white border-indigo-600 shadow-sm shadow-indigo-500/30', chipOff = 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-600 hover:border-indigo-400';
+            document.getElementById('filterGroups').innerHTML = CAR_FILTER_GROUPS.filter(g => groups.includes(g.key)).map(g => `
+                <div class="flex items-center gap-2"><span class="text-[11px] font-bold text-slate-500 dark:text-slate-400 w-20 flex-shrink-0">${g.label}</span>
+                <div class="flex gap-1.5 overflow-x-auto pb-1 flex-1">${g.opts.map(([v, t]) => {
+                    const n = currentView === 'active' && filterCounts && filterCounts[g.key] ? filterCounts[g.key][v] : null;
+                    return `<button onclick="setCarFilter('${g.key}','${v}')" data-testid="chip-${g.key}-${v}" data-on="${carFilters[g.key] === v}" class="flex-shrink-0 px-3 py-1.5 rounded-full text-xs font-bold border transition-all click-scale ${carFilters[g.key] === v ? chipOn : chipOff}">${t}${n != null ? ` <span class="opacity-70">(${n})</span>` : ''}</button>`;
+                }).join('')}</div></div>`).join('');
+            const act = activeCarFilters().length;
+            document.getElementById('filterClear').classList.toggle('hidden', !act);
+            if (!act) document.getElementById('filterResult').textContent = '';
+        }
+        window.setCarFilter = (k, v) => { carFilters[k] = v; renderFilterBar(); performSearch(); };
+        window.clearCarFilters = () => { carFilters = Object.assign({}, CAR_FILTER_DEFAULT); renderFilterBar(); performSearch(); };
+        function resetCarFilters() { carFilters = Object.assign({}, CAR_FILTER_DEFAULT); filterSeq++; renderFilterBar(); }
+
+        // ดึงทั้งฐานข้อมูลตามตัวกรอง (กรองฝั่งเซิร์ฟเวอร์) แล้วกรองค่าส่วนกลางต่อฝั่งเบราว์เซอร์
+        async function runFilteredSearch() {
+            const myGen = viewGeneration, myView = currentView, mySeq = ++filterSeq;
+            const valid = () => myGen === viewGeneration && myView === currentView && mySeq === filterSeq;
+            const f = Object.assign({}, carFilters);
+            const qSafe = sanitizeSearchTerm(document.getElementById('searchInput').value.trim());
+            carList.innerHTML = '<div class="text-center py-16 text-slate-400 text-sm">กำลังกรองข้อมูลจากทั้งฐานข้อมูล…</div>';
+            try {
+                const isDel = myView === 'deleted', table = isDel ? 'deleted_cars' : 'allowed_cars';
+                const today = getThaiYMD();
+                const mk = () => {
+                    let qy = supabaseClient.from(table).select(isDel ? '*' : 'id, plate_number, province, house_number, list_type, start_date, end_date, status');
+                    if (!isDel) qy = qy.neq('status', 'pending_delete');
+                    if (myView === 'expiring_soon') qy = qy.eq('list_type', 'allowlist').not('end_date', 'is', null).lte('end_date', ymdAddDays(today, EXPIRING_SOON_DAYS));
+                    if (qSafe) qy = qy.or(`plate_number.ilike.%${qSafe}%,house_number.ilike.%${qSafe}%`);
+                    if (f.sync === 'waiting') qy = qy.in('status', ['pending', 'pending_update']);
+                    else if (f.sync === 'synced') qy = qy.eq('status', 'synced');
+                    else if (f.sync === 'nosync') qy = qy.eq('status', 'ignore_sync');
+                    if (f.type === 'moto') qy = qy.ilike('province', '%(มอไซค์)%');
+                    else if (f.type === 'car') qy = qy.or('province.is.null,province.not.ilike.%มอไซค์%');
+                    if (f.expiry === 'expired') qy = qy.not('end_date', 'is', null).lt('end_date', today);
+                    else if (f.expiry === 'soon7') qy = qy.gte('end_date', today).lte('end_date', ymdAddDays(today, 7));
+                    else if (f.expiry === 'soon30') qy = qy.gte('end_date', today).lte('end_date', ymdAddDays(today, 30));
+                    if (myView === 'expiring_soon') qy = qy.order('end_date', { ascending: true });
+                    else qy = qy.order(isDel ? 'deleted_at' : 'created_at', { ascending: false });
+                    return qy.order('id', { ascending: true });
+                };
+                let rows = await fetchAllRows(mk);
+                if (f.debt !== 'all') {
+                    await loadDebtData();
+                    rows = rows.filter(c => { const d = getDebt(c.house_number); const st = (!d || d.state === 'nohouse') ? 'nodata' : d.state; return st === f.debt; });
+                }
+                if (!valid()) return;
+                renderList(rows);
+                const names = []; CAR_FILTER_GROUPS.forEach(g => { if (f[g.key] !== 'all' && filterGroupsHere().includes(g.key)) names.push(g.opts.find(o => o[0] === f[g.key])[1].replace(/^[^\wก-๙]+\s*/, '')); });
+                document.getElementById('filterResult').innerHTML = `พบ <b class="text-indigo-600 dark:text-indigo-300">${rows.length}</b> รายการ <span class="opacity-70">(${names.join(' · ')}${qSafe ? ` · ค้นหา "${escHtml(qSafe)}"` : ''}) จากทั้งฐานข้อมูล</span>`;
+            } catch (err) {
+                if (!valid()) return;
+                console.error('❌ filter error:', err);
+                carList.innerHTML = `<div class="text-center py-20 text-rose-400">กรองข้อมูลไม่สำเร็จ: ${escHtml(err.message || String(err))}</div>`;
+            }
+        }
+
+        // ส่งออก CSV ของรายการที่กำลังแสดงอยู่ (รวมคอลัมน์เดือนที่ค้าง)
+        window.exportShownCars = async () => {
+            const rows = lastShownCars || [];
+            if (!rows.length) return Swal.fire('ไม่มีข้อมูล', 'ไม่มีรายการที่แสดงอยู่สำหรับส่งออก', 'info');
+            try { await loadDebtData(); } catch (e) { /* ส่งออกต่อได้ แม้ไม่มีข้อมูลค่าส่วนกลาง */ }
+            const stTh = { synced: 'ลงกล้องแล้ว', pending: 'รอลงกล้อง', pending_update: 'รออัปเดตกล้อง', ignore_sync: 'ไม่ซิงค์กล้อง' };
+            const data = rows.map(c => { const d = getDebt(c.house_number); return {
+                'ทะเบียน': c.plate_number, 'จังหวัด': String(c.province ?? '').replace('(มอไซค์)', '').trim(), 'ประเภท': isMotoRow(c) ? 'มอเตอร์ไซค์' : 'รถยนต์',
+                'บ้านเลขที่': c.house_number ?? '', 'รายการ': c.list_type === 'blocklist' ? 'BLOCKLIST' : 'ALLOWED', 'สถานะกล้อง': stTh[c.status] || c.status || '',
+                'วันเริ่ม': c.start_date ?? '', 'วันหมดอายุ': c.end_date ?? '', 'ค้างค่าส่วนกลาง(เดือน)': d && (d.state === 'nodata' || d.state === 'nohouse') ? '' : (d ? d.months : '') }; });
+            const csv = Papa.unparse(data);
+            const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' }));
+            link.download = `smart_gate_${currentView}_${getThaiYMD()}.csv`; link.style.visibility = 'hidden'; document.body.appendChild(link); link.click(); document.body.removeChild(link);
+            Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: `ส่งออก ${rows.length} รายการแล้ว`, showConfirmButton: false, timer: 2000 });
+        };
 
         // --- CORE LOGIC ---
         // (ปุ่ม "สั่งบล็อก/ปลดบล็อกลูกหนี้ (Manual)" แยกกันถูกแทนที่ด้วยปุ่ม "ตรวจสอบรถ" ปุ่มเดียวแล้ว — ฟังก์ชันเดิมด้านล่างคงไว้เผื่อเรียกจากที่อื่น)
@@ -1278,6 +1409,8 @@
         function refreshCurrentView() {
             // 🟢 รีเซ็ตสถานะทุกครั้งที่กดปุ่ม "โหลดข้อมูลล่าสุด" เพื่อบังคับดึงข้อมูลใหม่
             isLoaded = { active: false, members: false, pending_requests: false, all_registrations: false, deleted: false, visitor_history: false, expiring_soon: false };
+            Object.keys(viewDataCache).forEach(k => delete viewDataCache[k]);
+            filterCounts = null; renderFilterBar();
             debtCache = null;   // บังคับโหลดข้อมูลค่าส่วนกลางใหม่พร้อมรายการ
             
             if (currentView === 'members') fetchMembers();
@@ -1294,6 +1427,7 @@
         function switchView(view) {
             viewGeneration++;
             currentView = view;
+            resetCarFilters();
             const tabs = [tabActive, tabDeleted, tabHouseStats, tabExpiringSoon, tabVisitorHistory, tabMembers, tabPendingRequests, tabAllRegistrations];
             tabs.forEach(t => { if(t) t.className = "flex-shrink-0 flex-1 px-4 py-2 rounded-lg text-sm font-bold text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition-all whitespace-nowrap relative" });
             const activeTabMap = { 'active': tabActive, 'deleted': tabDeleted, 'house_stats': tabHouseStats, 'expiring_soon': tabExpiringSoon, 'visitor_history': tabVisitorHistory, 'members': tabMembers, 'pending_requests': tabPendingRequests, 'all_registrations': tabAllRegistrations };
@@ -1378,13 +1512,15 @@
         // --- FETCH & RENDER ---
         async function fetchCars() {
             // 🟢 ถ้าเคยดึงมาแล้ว และไม่ได้กด Refresh จะข้ามการต่อ Supabase
-            if ((currentView === 'active' || currentView === 'house_stats') && isLoaded.active) {
+            const cKey = viewCacheKey(currentView), cHit = !!viewDataCache[cKey];
+            if ((currentView === 'active' || currentView === 'house_stats') && isLoaded.active && cHit) {
+                allCarsData = viewDataCache[cKey];
                 if (currentView === 'house_stats') renderHouseStats(allCarsData); else performSearch();
                 return;
             }
-            if (currentView === 'deleted' && isLoaded.deleted) return performSearch();
-            if (currentView === 'visitor_history' && isLoaded.visitor_history) return performSearch();
-            if (currentView === 'expiring_soon' && isLoaded.expiring_soon) return performSearch();
+            if (currentView === 'deleted' && isLoaded.deleted && cHit) { allCarsData = viewDataCache[cKey]; return performSearch(); }
+            if (currentView === 'visitor_history' && isLoaded.visitor_history && cHit) { allCarsData = viewDataCache[cKey]; return performSearch(); }
+            if (currentView === 'expiring_soon' && isLoaded.expiring_soon && cHit) { allCarsData = viewDataCache[cKey]; return performSearch(); }
 
             const myGen = viewGeneration; // 🟢 จำรุ่นปัจจุบันไว้ก่อนเริ่ม fetch (ของ fetchCars นี้)
             const myView = currentView;   // 🟢 จำว่า fetch นี้เริ่มต้นมาเพื่อแท็บไหน
@@ -1424,6 +1560,7 @@
                 if (myGen !== viewGeneration || myView !== currentView) return;
 
                 allCarsData = data;
+                viewDataCache[viewCacheKey(currentView)] = data;
                 
                 if (currentView === 'active' || currentView === 'house_stats') isLoaded.active = true;
                 if (currentView === 'deleted') isLoaded.deleted = true;
@@ -1517,6 +1654,7 @@
 
         async function performSearch() {
             if (currentView === 'house_stats') return;
+            if (activeCarFilters().length) return runFilteredSearch();   // 🔎 มีตัวกรอง → ดึงทั้งฐานข้อมูลตามตัวกรอง
             const qRaw = document.getElementById('searchInput').value.trim();
             const q = qRaw.toLowerCase();
 
@@ -1608,6 +1746,7 @@
         }
 
         function renderList(cars) {
+            lastShownCars = cars;
             totalCountEl.textContent = cars.length;
             if (currentView === 'active') {
                 allowCountEl.textContent = cars.filter(c => c.list_type !== 'blocklist').length;
@@ -1622,7 +1761,7 @@
                     <div class="bg-indigo-100 dark:bg-indigo-900/50 p-1.5 rounded-lg text-indigo-600 dark:text-indigo-400">
                         <i data-lucide="database-zap" class="w-4 h-4"></i>
                     </div>
-                    <span class="font-bold text-slate-700 dark:text-slate-200">จัดการข้อมูลปัจจุบัน (${allCarsData.length})</span>
+                    <span class="font-bold text-slate-700 dark:text-slate-200">จัดการข้อมูลปัจจุบัน (${activeCarFilters().length ? cars.length + ' ที่กรอง' : allCarsData.length})</span>
                     <button onclick="runVehicleCheck()" data-testid="btn-vehicle-check" class="ml-auto px-4 py-2 bg-amber-500 hover:bg-amber-600 text-white rounded-xl text-xs font-bold shadow-sm shadow-amber-500/30 transition-all flex items-center gap-1.5 click-scale"><i data-lucide="shield-check" class="w-4 h-4"></i> ตรวจสอบรถ</button>
                     <div id="debtSummary" data-testid="debt-summary" class="w-full text-[11px] text-slate-500 dark:text-slate-400"></div>
                     <div class="w-full text-[10px] text-slate-400">ต่ออายุ/Sync ทั้งหมด ย้ายไปอยู่ที่หน้า "ผู้ดูแลระบบ" แล้ว</div>`;
@@ -2228,7 +2367,7 @@
 
         async function fetchMembers() {
              // 🟢 Caching
-             if (isLoaded.members) return performSearch();
+             if (isLoaded.members && viewDataCache.members) { allCarsData = viewDataCache.members; return performSearch(); }
 
              const myGen = viewGeneration;
              const myView = currentView;
@@ -2243,6 +2382,7 @@
                 if (error) return;
                 if (myGen !== viewGeneration || myView !== currentView) return; // 🟢 สลับแท็บไปแล้ว ทิ้งผลลัพธ์นี้
                 allCarsData = data; 
+                viewDataCache.members = data;
                 isLoaded.members = true;
                 performSearch();
              } catch (err) { console.warn(err); }
@@ -2725,6 +2865,7 @@
 
         // Start
         dashboardStatsGrid.classList.remove('hidden');
+        renderFilterBar();
         loadDashboardStats();
         fetchCars();
         fetchPendingRequests();
