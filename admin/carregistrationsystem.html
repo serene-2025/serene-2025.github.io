@@ -273,25 +273,14 @@
                 </div>
             </button>
 
-            <!-- Auto Block Manual Button -->
-            <button onclick="handleAutoBlockDebtors(false)" class="glass-panel p-5 flex flex-col items-center justify-center gap-2 hover:border-amber-400 transition-all group click-scale rounded-2xl text-center">
+            <!-- ตรวจสอบรถ: บล็อก/ปลดบล็อกลูกหนี้ในปุ่มเดียว -->
+            <button onclick="runVehicleCheck()" data-testid="btn-vehicle-check-admin" class="glass-panel p-5 flex flex-col items-center justify-center gap-2 hover:border-amber-400 transition-all group click-scale rounded-2xl text-center">
                 <div class="bg-amber-100 dark:bg-amber-900/50 p-3 rounded-full text-amber-600 dark:text-amber-300 group-hover:scale-110 transition-transform">
-                    <i data-lucide="shield-alert" class="w-8 h-8"></i>
+                    <i data-lucide="shield-check" class="w-8 h-8"></i>
                 </div>
                 <div>
-                    <h3 class="font-bold text-slate-700 dark:text-slate-200">สั่งบล็อกลูกหนี้ (Manual)</h3>
-                    <p class="text-xs text-slate-500 dark:text-slate-400">ทำงานทันที (ค้าง 3 งวดขึ้นไป)</p>
-                </div>
-            </button>
-
-            <!-- Auto Unlock Manual Button -->
-            <button onclick="handleAutoUnlockDebtors(false)" class="glass-panel p-5 flex flex-col items-center justify-center gap-2 hover:border-blue-400 transition-all group click-scale rounded-2xl text-center">
-                <div class="bg-blue-100 dark:bg-blue-900/50 p-3 rounded-full text-blue-600 dark:text-blue-300 group-hover:scale-110 transition-transform">
-                    <i data-lucide="unlock" class="w-8 h-8"></i>
-                </div>
-                <div>
-                    <h3 class="font-bold text-slate-700 dark:text-slate-200">สั่งปลดบล็อกลูกหนี้ (Manual)</h3>
-                    <p class="text-xs text-slate-500 dark:text-slate-400">ทำงานทันที</p>
+                    <h3 class="font-bold text-slate-700 dark:text-slate-200">ตรวจสอบรถ (บล็อก/ปลดบล็อกลูกหนี้)</h3>
+                    <p class="text-xs text-slate-500 dark:text-slate-400">ค้าง 3 เดือนขึ้นไป → บล็อก · ไม่ค้าง → ปลดบล็อก</p>
                 </div>
             </button>
 
@@ -761,7 +750,220 @@
             endDateInput.value = nextYearStr;
         }
 
+
+        // ═══════════════════════════════════════════════════════════════════
+        // 💰 สถานะค้างค่าส่วนกลาง + ปุ่ม "ตรวจสอบรถ" (บล็อก/ปลดบล็อกลูกหนี้ในปุ่มเดียว)
+        // กติกา: ค้าง ≥ 3 เดือน → บล็อก · ค้าง < 3 เดือน (รวมไม่ค้าง) → ปลดบล็อก
+        // นับเดือนค้างแบบเดียวกับหน้า checkinvoice: ช่องเดือนเป็น "ยังไม่จ่าย" หรือมีคำว่า "ค้าง"
+        // (ไม่นับ "รอข้อมูล"/ว่าง) รวมทุกปีในตาราง house_payments
+        // ═══════════════════════════════════════════════════════════════════
+        const DEBT_BLOCK_MONTHS = 3;
+        const DEBT_MONTH_KEYS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+        const DEBT_MONTH_TH = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
+        let debtCache = null, debtLoading = null, adminUnlocked = false;
+
+        const escHtml = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        // เลขบ้านเทียบแบบไม่สนช่องว่าง/ศูนย์นำหน้า (055/7 = 55/7)
+        const houseKey = (v) => String(v ?? '').replace(/\s+/g, '').toLowerCase().replace(/\d+/g, d => d.replace(/^0+(?=\d)/, ''));
+        const isArrearsCell = (v) => /ยังไม่จ่าย|ค้าง/.test(String(v ?? ''));
+        const sleepMs = (ms) => new Promise(r => setTimeout(r, ms));
+
+        // ดึงทุกแถว (Supabase ตอบสูงสุด 1,000 แถวต่อครั้ง — ถ้าไม่แบ่งหน้า บ้านท้ายตารางจะหายและนับค้างผิด)
+        async function fetchAllRows(makeQuery) {
+            const out = [];
+            for (let from = 0; ; from += 1000) {
+                const { data, error } = await makeQuery().range(from, from + 999);
+                if (error) throw error;
+                out.push(...(data || []));
+                if (!data || data.length < 1000) break;
+            }
+            return out;
+        }
+
+        async function loadDebtData(force = false) {
+            if (!force && debtCache) return debtCache;
+            if (debtLoading) return debtLoading;
+            debtLoading = (async () => {
+                const [pays, users] = await Promise.all([
+                    fetchAllRows(() => supabaseClient.from('house_payments').select('house_numbe, year, ' + DEBT_MONTH_KEYS.join(', ')).order('house_numbe').order('year')),
+                    fetchAllRows(() => supabaseClient.from('userhome').select('house_no, check_mode').order('uid')),
+                ]);
+                const map = new Map();
+                pays.forEach(p => {
+                    const k = houseKey(p.house_numbe); if (!k) return;
+                    let e = map.get(k); if (!e) { e = { months: 0, items: [] }; map.set(k, e); }
+                    DEBT_MONTH_KEYS.forEach((mk, mi) => { if (isArrearsCell(p[mk])) { e.months++; e.items.push({ y: p.year, m: mi }); } });
+                });
+                const exempt = new Set();   // บ้านที่มีสมาชิกตั้งเป็น Manual (VIP) → ระบบอัตโนมัติไม่บล็อกให้
+                users.forEach(u => { if (u.check_mode === 'เมนวน') { const k = houseKey(u.house_no); if (k) exempt.add(k); } });
+                debtCache = { map, exempt, at: Date.now() };
+                return debtCache;
+            })().finally(() => { debtLoading = null; });
+            return debtLoading;
+        }
+
+        // state: nohouse | nodata (ไม่มีบ้านนี้ในตารางค่าส่วนกลาง) | ok (ไม่ค้าง) | some (ค้าง 1-2) | debt (ค้าง ≥ 3)
+        function getDebt(house) {
+            if (!debtCache) return null;
+            const raw = String(house ?? '').trim();
+            if (!raw || raw === '-') return { state: 'nohouse', months: 0, items: [], exempt: false };
+            const k = houseKey(raw), e = debtCache.map.get(k);
+            if (!e) return { state: 'nodata', months: 0, items: [], exempt: false };
+            return { state: e.months >= DEBT_BLOCK_MONTHS ? 'debt' : e.months > 0 ? 'some' : 'ok', months: e.months, items: e.items, exempt: debtCache.exempt.has(k) };
+        }
+
+        function debtBadgeHtml(d) {
+            if (!d || d.state === 'nohouse') return '';
+            const base = 'inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border whitespace-nowrap';
+            if (d.state === 'nodata') return `<span class="${base} bg-slate-100 text-slate-500 border-slate-200 dark:bg-slate-700 dark:text-slate-300 dark:border-slate-600" data-testid="debt-badge" data-state="nodata">ไม่มีข้อมูลค่าส่วนกลาง</span>`;
+            if (d.state === 'ok') return `<span class="${base} bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-900/30 dark:text-emerald-300 dark:border-emerald-800" data-testid="debt-badge" data-state="ok">✓ ไม่ค้าง</span>`;
+            const detail = d.items.slice().sort((a, b) => (String(a.y).localeCompare(String(b.y))) || (a.m - b.m)).map(it => `${DEBT_MONTH_TH[it.m]}${String(it.y ?? '').slice(-2)}`).join(', ');
+            const tip = ` title="${escHtml('เดือนที่ค้าง: ' + detail)}"`;
+            if (d.state === 'some') return `<span class="${base} bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-900/30 dark:text-amber-300 dark:border-amber-800"${tip} data-testid="debt-badge" data-state="some">ค้าง ${d.months} เดือน</span>`;
+            return `<span class="${base} bg-rose-50 text-rose-700 border-rose-300 dark:bg-rose-900/30 dark:text-rose-300 dark:border-rose-800"${tip} data-testid="debt-badge" data-state="debt">⚠️ ค้าง ${d.months} เดือน${d.exempt ? ' · Manual' : ''}</span>`;
+        }
+        const debtSlot = (house) => `<span class="debt-slot ml-1" data-house="${escHtml(house ?? '')}"></span>`;
+
+        // เติมป้ายลงช่อง .debt-slot ของทุกการ์ดที่แสดงอยู่ (โหลดข้อมูลค่าส่วนกลางครั้งเดียวแล้วแคชไว้)
+        let _debtApplyTimer = null;
+        function scheduleDebtBadges() { clearTimeout(_debtApplyTimer); _debtApplyTimer = setTimeout(applyDebtBadges, 30); }
+        async function applyDebtBadges() {
+            if (!carList.querySelector('.debt-slot') && !document.getElementById('debtSummary')) return;
+            if (!debtCache) { try { await loadDebtData(); } catch (e) { console.warn('โหลดข้อมูลค่าส่วนกลางไม่สำเร็จ:', e); const sm = document.getElementById('debtSummary'); if (sm) sm.textContent = 'โหลดข้อมูลค่าส่วนกลางไม่สำเร็จ'; return; } }
+            carList.querySelectorAll('.debt-slot').forEach(el => { el.innerHTML = debtBadgeHtml(getDebt(el.dataset.house)); });
+            updateDebtSummary();
+        }
+        function updateDebtSummary() {
+            const el = document.getElementById('debtSummary'); if (!el || !debtCache || currentView !== 'active') return;
+            const cand = (allCarsData || []).filter(c => c.list_type === 'allowlist').map(c => ({ c, d: getDebt(c.house_number) })).filter(x => x.d && x.d.state === 'debt' && !x.d.exempt);
+            const houses = new Set(cand.map(x => houseKey(x.c.house_number)));
+            el.innerHTML = cand.length
+                ? `💰 เข้าเกณฑ์บล็อก (ค้าง ≥ ${DEBT_BLOCK_MONTHS} เดือน): <b class="text-rose-600">${cand.length} คัน</b> จาก ${houses.size} บ้าน <span class="opacity-70">— กด "ตรวจสอบรถ" เพื่อดูรายการและสั่งงาน</span>`
+                : `💰 ไม่มีรถในรายการที่โหลดเข้าเกณฑ์บล็อก (ค้าง ≥ ${DEBT_BLOCK_MONTHS} เดือน)`;
+        }
+
+        async function requireAdminPin() {
+            if (adminUnlocked) return true;
+            const { value: pin } = await Swal.fire({ title: 'ยืนยันรหัสผ่านผู้ดูแลระบบ', text: 'การบล็อก/ปลดบล็อกรถต้องใช้รหัสผ่านผู้ดูแลระบบ', input: 'password', inputPlaceholder: 'รหัสผ่าน', showCancelButton: true, confirmButtonColor: '#3b82f6', confirmButtonText: 'ตกลง', cancelButtonText: 'ยกเลิก' });
+            if (pin === '9999') { adminUnlocked = true; return true; }
+            if (pin) Swal.fire({ icon: 'error', title: 'รหัสผ่านไม่ถูกต้อง' });
+            return false;
+        }
+
+        const carPlateKey = (c) => String(c.plate_number ?? '').replace(/\s+/g, '') + '|' + String(c.province ?? '').replace('(มอไซค์)', '').trim();
+        const isMotoCar = (c) => !!(c.province && c.province.includes('(มอไซค์)'));
+
+        // บล็อก 1 คัน: ย้ายไป deleted_cars (blocklist) แล้วถอดจาก allowed_cars — เช็ก error ทุกขั้น ถ้าขั้นหลังพังจะย้อนขั้นแรกกลับ
+        async function gateBlockCar(car) {
+            const payload = buildDeletedCarsPayload(car, { list_type: 'blocklist' });
+            const r1 = await supabaseClient.from('deleted_cars').insert([payload]);
+            if (r1.error) throw r1.error;
+            const r2 = isMotoCar(car)
+                ? await supabaseClient.from('allowed_cars').delete().eq('id', car.id)
+                : await supabaseClient.from('allowed_cars').update({ status: 'pending_delete' }).eq('id', car.id);
+            if (r2.error) { await supabaseClient.from('deleted_cars').delete().eq('id', payload.id); throw r2.error; }
+        }
+        // ปลดบล็อก 1 คัน: ใส่กลับ allowed_cars (allowlist) แล้วลบออกจาก deleted_cars — ถ้าขั้นหลังพังจะย้อนแถวที่เพิ่งใส่
+        async function gateUnblockCar(car) {
+            const payload = {
+                plate_number: car.plate_number, province: car.province, house_number: car.house_number,
+                list_type: 'allowlist', start_date: car.start_date, end_date: car.end_date,
+                status: isMotoCar(car) ? 'ignore_sync' : 'pending',
+                line_user_id: car.line_user_id, line_display_name: car.line_display_name, line_picture_url: car.line_picture_url
+            };
+            const r1 = await supabaseClient.from('allowed_cars').insert([payload]).select('id');
+            if (r1.error) throw r1.error;
+            const r2 = await supabaseClient.from('deleted_cars').delete().eq('id', car.id);
+            if (r2.error) { const nid = r1.data && r1.data[0] && r1.data[0].id; if (nid != null) await supabaseClient.from('allowed_cars').delete().eq('id', nid); throw r2.error; }
+        }
+
+        // 🔎 ปุ่มเดียว: ตรวจรถทุกคัน → แสดงรายการที่จะบล็อก/ปลดบล็อกให้ติ๊กเลือก → ยืนยัน → ทยอยสั่งทีละคัน
+        window.runVehicleCheck = async () => {
+            if (window.__vehCheckRunning) return;
+            if (!(await requireAdminPin())) return;
+            window.__vehCheckRunning = true;
+            try {
+                Swal.fire({ title: 'กำลังตรวจสอบรถ…', html: 'ดึงข้อมูลค่าส่วนกลางและรายการรถล่าสุด', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
+                let activeCars, blockedCars;
+                try {
+                    await loadDebtData(true);
+                    [activeCars, blockedCars] = await Promise.all([
+                        fetchAllRows(() => supabaseClient.from('allowed_cars').select('*').neq('status', 'pending_delete').order('id')),
+                        fetchAllRows(() => supabaseClient.from('deleted_cars').select('*').eq('list_type', 'blocklist').order('id')),
+                    ]);
+                } catch (e) { return Swal.fire('ดึงข้อมูลไม่สำเร็จ', e.message || String(e), 'error'); }
+
+                const toBlock = [], toUnblock = [], skip = { noData: [], exempt: [], conflict: [], noHouse: 0 };
+                const livePlates = new Set(activeCars.map(carPlateKey));
+                for (const car of activeCars) {
+                    if (car.list_type !== 'allowlist') continue;
+                    const d = getDebt(car.house_number);
+                    if (d.state === 'nohouse') { skip.noHouse++; continue; }
+                    if (d.state === 'nodata') { skip.noData.push(car); continue; }
+                    if (d.months >= DEBT_BLOCK_MONTHS) { if (d.exempt) skip.exempt.push({ car, d }); else toBlock.push({ car, d }); }
+                }
+                for (const car of blockedCars) {
+                    const d = getDebt(car.house_number);
+                    if (d.state === 'nohouse') { skip.noHouse++; continue; }
+                    if (d.state === 'nodata') { skip.noData.push(car); continue; }
+                    if (d.months < DEBT_BLOCK_MONTHS) { if (livePlates.has(carPlateKey(car))) skip.conflict.push(car); else toUnblock.push({ car, d }); }
+                }
+
+                const plateLabel = (c) => `${escHtml(c.plate_number)} <span class="text-slate-400">${escHtml(String(c.province ?? '').replace('(มอไซค์)', '').trim())}${isMotoCar(c) ? ' 🏍️' : ''}</span>`;
+                const row = (x, cls, kind) => `<label class="flex items-center gap-2 py-1.5 px-1 border-b border-slate-100 text-sm cursor-pointer"><input type="checkbox" class="vc-chk" data-kind="${kind}" value="${escHtml(String(x.car.id))}" checked><span class="font-bold">${plateLabel(x.car)}</span><span class="text-xs text-slate-500">บ้าน ${escHtml(x.car.house_number)}</span><span class="ml-auto text-xs font-bold ${cls}">${x.d.months > 0 ? 'ค้าง ' + x.d.months + ' เดือน' : 'ไม่ค้าง'}</span></label>`;
+                const section = (kind, title, list, cls) => list.length ? `<div class="mb-3" data-testid="vc-sec-${kind}"><label class="flex items-center gap-2 font-bold text-sm mb-1"><input type="checkbox" class="vc-all" data-kind="${kind}" checked> ${title} <span class="font-normal text-slate-500">(${list.length} คัน)</span></label><div class="max-h-44 overflow-y-auto rounded-lg border border-slate-200 px-2 text-left">${list.map(x => row(x, cls, kind)).join('')}</div></div>` : '';
+                const skipLine = (n, t) => n ? `<li>${t} <b>${n}</b> คัน</li>` : '';
+                const skipHtml = [skipLine(skip.noData.length, 'ไม่มีข้อมูลค่าส่วนกลางของบ้าน (ไม่แตะ):'), skipLine(skip.exempt.length, 'บ้านตั้งเป็น Manual/VIP ที่ค้างเกินเกณฑ์ (ไม่บล็อกให้):'), skipLine(skip.conflict.length, 'ถูกบล็อกอยู่แต่มีทะเบียนเดียวกันในระบบแล้ว (ไม่ปลดซ้ำ):'), skipLine(skip.noHouse, 'ไม่มีเลขบ้าน:')].join('');
+
+                if (!toBlock.length && !toUnblock.length) {
+                    return Swal.fire({ icon: 'success', title: 'รถทุกคันตรงตามเกณฑ์แล้ว', html: `<div class="text-sm text-slate-600">ไม่มีรถที่ต้องบล็อกหรือปลดบล็อก</div>${skipHtml ? `<ul class="text-xs text-slate-500 text-left list-disc pl-5 mt-3">${skipHtml}</ul>` : ''}` });
+                }
+                const html = `<div class="text-left"><div class="text-xs text-slate-500 mb-3">เกณฑ์: ค้างตั้งแต่ <b>${DEBT_BLOCK_MONTHS} เดือน</b> → บล็อก · ค้างน้อยกว่านั้นหรือไม่ค้าง → ปลดบล็อก<br>ติ๊กออกได้ถ้าไม่ต้องการให้ทำรายการนั้น</div>${section('block', '🔴 จะบล็อก', toBlock, 'text-rose-600')}${section('unblock', '🟢 จะปลดบล็อก', toUnblock, 'text-emerald-600')}${skipHtml ? `<ul class="text-xs text-slate-500 list-disc pl-5">${skipHtml}</ul>` : ''}<div class="text-[11px] text-slate-400 mt-2">ระบบจะทยอยสั่งทีละคัน (หน่วงเวลาเพื่อป้องกันกล้อง Error)</div></div>`;
+                const confirmRes = await Swal.fire({
+                    title: 'ตรวจสอบรถ', html, width: 640, showCancelButton: true, confirmButtonColor: '#d97706', cancelButtonText: 'ยกเลิก', confirmButtonText: 'ยืนยัน',
+                    didOpen: () => {
+                        const pop = Swal.getHtmlContainer();
+                        const refresh = () => {
+                            const b = pop.querySelectorAll('.vc-chk[data-kind="block"]:checked').length, u = pop.querySelectorAll('.vc-chk[data-kind="unblock"]:checked').length;
+                            const btn = Swal.getConfirmButton(); btn.textContent = `ยืนยัน: บล็อก ${b} · ปลดบล็อก ${u}`; btn.disabled = (b + u) === 0;
+                        };
+                        pop.querySelectorAll('.vc-all').forEach(all => all.addEventListener('change', () => { pop.querySelectorAll(`.vc-chk[data-kind="${all.dataset.kind}"]`).forEach(c => { c.checked = all.checked; }); refresh(); }));
+                        pop.querySelectorAll('.vc-chk').forEach(c => c.addEventListener('change', refresh));
+                        refresh();
+                    },
+                    preConfirm: () => {
+                        const pop = Swal.getHtmlContainer(), pick = (k) => Array.from(pop.querySelectorAll(`.vc-chk[data-kind="${k}"]:checked`)).map(c => c.value);
+                        return { block: pick('block'), unblock: pick('unblock') };
+                    }
+                });
+                if (!confirmRes.isConfirmed) return;
+
+                const bSet = new Set(confirmRes.value.block), uSet = new Set(confirmRes.value.unblock);
+                const jobs = [
+                    ...toBlock.filter(x => bSet.has(String(x.car.id))).map(x => ({ kind: 'block', car: x.car })),
+                    ...toUnblock.filter(x => uSet.has(String(x.car.id))).map(x => ({ kind: 'unblock', car: x.car })),
+                ];
+                const done = { block: 0, unblock: 0 }, fails = [];
+                Swal.fire({ title: 'กำลังดำเนินการ…', allowOutsideClick: false, showConfirmButton: false, didOpen: () => Swal.showLoading(), html: `0 / ${jobs.length}` });
+                for (let i = 0; i < jobs.length; i++) {
+                    const j = jobs[i];
+                    try { if (j.kind === 'block') await gateBlockCar(j.car); else await gateUnblockCar(j.car); done[j.kind]++; }
+                    catch (e) { console.error('vehicle check error:', e); fails.push({ plate: j.car.plate_number, kind: j.kind, msg: (e && e.message) || String(e) }); }
+                    Swal.update({ html: `ดำเนินการแล้ว <b>${i + 1}</b> / ${jobs.length}<br><span class="text-sm text-slate-500">ล่าสุด: ${escHtml(j.car.plate_number)} (${j.kind === 'block' ? 'บล็อก' : 'ปลดบล็อก'})</span>` });
+                    if (i < jobs.length - 1) await sleepMs(800);
+                }
+                await Swal.fire({
+                    icon: fails.length ? 'warning' : 'success', title: fails.length ? 'เสร็จสิ้น (มีบางรายการไม่สำเร็จ)' : 'เสร็จสิ้น!',
+                    html: `บล็อกสำเร็จ <b>${done.block}</b> คัน · ปลดบล็อกสำเร็จ <b>${done.unblock}</b> คัน${fails.length ? `<div class="text-left text-xs text-rose-600 mt-3">ไม่สำเร็จ ${fails.length} คัน:<ul class="list-disc pl-5">${fails.map(f => `<li>${escHtml(f.plate)} (${f.kind === 'block' ? 'บล็อก' : 'ปลดบล็อก'}): ${escHtml(f.msg)}</li>`).join('')}</ul></div>` : ''}`
+                });
+                refreshCurrentView();
+            } finally { window.__vehCheckRunning = false; }
+        };
+
+        new MutationObserver(scheduleDebtBadges).observe(carList, { childList: true });   // การ์ดใหม่ทุกครั้ง → เติมป้ายค้างชำระ
+
         // --- CORE LOGIC ---
+        // (ปุ่ม "สั่งบล็อก/ปลดบล็อกลูกหนี้ (Manual)" แยกกันถูกแทนที่ด้วยปุ่ม "ตรวจสอบรถ" ปุ่มเดียวแล้ว — ฟังก์ชันเดิมด้านล่างคงไว้เผื่อเรียกจากที่อื่น)
         window.handleAutoBlockDebtors = async (isSilent = false) => {
             if (!isSilent) {
                 const { value: confirm } = await Swal.fire({ 
@@ -1076,6 +1278,7 @@
         function refreshCurrentView() {
             // 🟢 รีเซ็ตสถานะทุกครั้งที่กดปุ่ม "โหลดข้อมูลล่าสุด" เพื่อบังคับดึงข้อมูลใหม่
             isLoaded = { active: false, members: false, pending_requests: false, all_registrations: false, deleted: false, visitor_history: false, expiring_soon: false };
+            debtCache = null;   // บังคับโหลดข้อมูลค่าส่วนกลางใหม่พร้อมรายการ
             
             if (currentView === 'members') fetchMembers();
             else if (currentView === 'pending_requests') fetchPendingRequests();
@@ -1160,6 +1363,7 @@
             });
 
             if (pin === '9999') {
+                adminUnlocked = true;
                 adminAuthContainer.classList.add('hidden');
                 adminTools.classList.remove('hidden');
                 Swal.fire({ icon: 'success', title: 'ปลดล็อกสำเร็จ', showConfirmButton: false, timer: 1000 });
@@ -1290,7 +1494,7 @@
                 div.innerHTML = `
                     <div class="flex justify-between items-center mb-4">
                         <div class="flex items-center gap-3">
-                            <h3 class="text-xl font-bold text-slate-800 dark:text-white">${h}</h3>
+                            <h3 class="text-xl font-bold text-slate-800 dark:text-white">${h}</h3>${debtSlot(h)}
                         </div>
                         <div class="bg-emerald-600/20 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 font-bold px-4 py-1.5 rounded-xl text-sm">
                             ${cs.length} คัน
@@ -1413,13 +1617,15 @@
 
             if (currentView === 'active' && allCarsData.length > 0) {
                 const controlPanel = document.createElement('div');
-                controlPanel.className = "glass-panel rounded-2xl p-4 shadow-sm mb-4 flex items-center gap-2 border-l-4 border-l-indigo-500 animate-fade-in-up";
+                controlPanel.className = "glass-panel rounded-2xl p-4 shadow-sm mb-4 flex flex-wrap items-center gap-2 border-l-4 border-l-indigo-500 animate-fade-in-up";
                 controlPanel.innerHTML = `
                     <div class="bg-indigo-100 dark:bg-indigo-900/50 p-1.5 rounded-lg text-indigo-600 dark:text-indigo-400">
                         <i data-lucide="database-zap" class="w-4 h-4"></i>
                     </div>
                     <span class="font-bold text-slate-700 dark:text-slate-200">จัดการข้อมูลปัจจุบัน (${allCarsData.length})</span>
-                    <span class="text-xs text-slate-400 ml-auto">ต่ออายุ/Sync ทั้งหมด ย้ายไปอยู่ที่หน้า "ผู้ดูแลระบบ" แล้ว</span>`;
+                    <button onclick="runVehicleCheck()" data-testid="btn-vehicle-check" class="ml-auto px-4 py-2 bg-amber-500 hover:bg-amber-600 text-white rounded-xl text-xs font-bold shadow-sm shadow-amber-500/30 transition-all flex items-center gap-1.5 click-scale"><i data-lucide="shield-check" class="w-4 h-4"></i> ตรวจสอบรถ</button>
+                    <div id="debtSummary" data-testid="debt-summary" class="w-full text-[11px] text-slate-500 dark:text-slate-400"></div>
+                    <div class="w-full text-[10px] text-slate-400">ต่ออายุ/Sync ทั้งหมด ย้ายไปอยู่ที่หน้า "ผู้ดูแลระบบ" แล้ว</div>`;
                 carList.appendChild(controlPanel);
             }
 
@@ -1502,7 +1708,7 @@
                         </div>
                         <div class="flex-1 w-full text-center sm:text-left">
                             <div class="font-bold text-slate-700 dark:text-slate-200">
-                                ${!isMoto ? iconStr : ''} บ้าน ${c.house_number||'-'} <span class="text-[8px] px-1 rounded border ${style}">${type}</span> ${syncBadge}
+                                ${!isMoto ? iconStr : ''} บ้าน ${c.house_number||'-'} <span class="text-[8px] px-1 rounded border ${style}">${type}</span> ${syncBadge} ${debtSlot(c.house_number)}
                             </div>
                             <div class="text-xs text-slate-400 mt-1 flex items-center justify-center sm:justify-start flex-wrap gap-y-1"><i data-lucide="calendar" class="w-3 h-3 inline mr-1"></i> ${date} ${expiryWarning}</div>
                             ${info}
@@ -1588,7 +1794,7 @@
                             <span class="text-[10px] text-slate-400"><i data-lucide="clock" class="w-3 h-3 inline"></i> ${date}</span>
                         </div>
                         <div class="grid grid-cols-2 gap-2 text-sm text-slate-700 dark:text-slate-300 mt-2 mb-2">
-                            <div><span class="font-bold text-slate-500">🏠 บ้านเลขที่:</span> ${req.house_number}</div>
+                            <div><span class="font-bold text-slate-500">🏠 บ้านเลขที่:</span> ${req.house_number} ${debtSlot(req.house_number)}</div>
                             <div><span class="font-bold text-slate-500">👤 ชื่อ:</span> ${req.fullname}</div>
                             <div><span class="font-bold text-slate-500">📱 โทร:</span> <a href="tel:${req.phone}" class="text-blue-500 hover:underline">${req.phone || '—'}</a></div>
                             <div><span class="font-bold text-slate-500">ประเภท:</span> ${iconDisplay} ${req.car_type}</div>
@@ -1923,7 +2129,7 @@
                             <span class="text-[10px] text-slate-400"><i data-lucide="clock" class="w-3 h-3 inline"></i> ${date}</span>
                         </div>
                         <div class="grid grid-cols-2 gap-2 text-sm text-slate-700 dark:text-slate-300 mt-2 mb-2">
-                            <div><span class="font-bold text-slate-500">🏠 บ้านเลขที่:</span> ${req.house_number || '-'}</div>
+                            <div><span class="font-bold text-slate-500">🏠 บ้านเลขที่:</span> ${req.house_number || '-'} ${debtSlot(req.house_number)}</div>
                             <div><span class="font-bold text-slate-500">👤 ชื่อ:</span> ${req.fullname || '-'}</div>
                             <div><span class="font-bold text-slate-500">📱 โทร:</span> <a href="tel:${req.phone}" class="text-blue-500 hover:underline">${req.phone || '—'}</a></div>
                             <div><span class="font-bold text-slate-500">ประเภท:</span> ${iconDisplay} ${req.car_type || '-'}</div>
@@ -2076,7 +2282,7 @@
                                 <h3 class="font-bold text-slate-800 dark:text-white text-sm truncate">${m.fullname || 'ไม่ระบุชื่อ'}</h3>
                                 <p class="text-xs text-slate-500 dark:text-slate-400 truncate">${m.line_name || '-'}</p>
                                 <div class="flex items-center gap-1 mt-1">
-                                    <span class="bg-slate-100 dark:bg-slate-700 px-2 py-0.5 rounded text-[10px] font-bold text-slate-600 dark:text-slate-300">🏠 ${m.house_no || '-'}</span>
+                                    <span class="bg-slate-100 dark:bg-slate-700 px-2 py-0.5 rounded text-[10px] font-bold text-slate-600 dark:text-slate-300">🏠 ${m.house_no || '-'}</span>${debtSlot(m.house_no)}
                                 </div>
                             </div>
                         </div>
