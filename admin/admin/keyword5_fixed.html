@@ -19819,7 +19819,7 @@ const CAR_PER_PAGE = 30;
         }
 
         // ═════════ 🔄 ให้ยืนยันสิทธิ์ใหม่ (รายสมาชิก) ═════════
-        async function openMemberReconfirm(uid) {
+        async function openMemberReconfirm(uid, presetReason) {
             const m = await loadMemberRow(uid);
             if (!m) return;
             openFormModal('🔄 ให้ยืนยันสิทธิ์ใหม่',
@@ -19835,7 +19835,7 @@ const CAR_PER_PAGE = 30;
                 '<li>ไม่ลบสมาชิก และไม่แตะทะเบียนโฉนด</li></ul>' +
                 '<div class="text-slate-500">ใช้เมื่อ: สมาชิกเปลี่ยน LINE · ยืนยันหรืออนุมัติผิดบ้าน/ผิดสถานะ</div></div>' +
                 '<div><label class="block text-xs font-bold text-slate-600 mb-1">เหตุผล (แสดงให้สมาชิกเห็นในข้อความแจ้ง)</label>' +
-                '<input id="rc-reason" maxlength="300" placeholder="เช่น เปลี่ยนบัญชี LINE · อนุมัติผิดบ้าน" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm"></div>' +
+                '<input id="rc-reason" maxlength="300" value="' + escapeHtml(String(presetReason || '').slice(0, 300)) + '" placeholder="เช่น เปลี่ยนบัญชี LINE · อนุมัติผิดบ้าน" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm"></div>' +
                 notifyToggleHtml('rc-notify', 'สมาชิก (Flex พร้อมปุ่มเปิดหน้ายืนยัน)') +
                 '<div class="flex gap-2 pt-2">' +
                 '<button id="rc-submit" data-uid="' + escapeHtml(uid) + '" onclick="confirmMemberReconfirm(this.dataset.uid)" class="flex-1 py-2.5 bg-amber-500 hover:bg-amber-600 text-white rounded-2xl font-bold text-sm">🔄 ให้ยืนยันสิทธิ์ใหม่</button>' +
@@ -19852,6 +19852,7 @@ const CAR_PER_PAGE = 30;
                 showToast('🔄 ให้ยืนยันสิทธิ์ใหม่แล้ว' + (d.claimsReset ? ' · รีเซ็ตรายการตรวจชื่อ ' + d.claimsReset : '') + (d.approvalsCancelled ? ' · ยกเลิกคำขอผู้เช่า ' + d.approvalsCancelled : '') +
                     (d.notified ? ' · ส่งแจ้งสมาชิกแล้ว' : ' · 🔕 ไม่ได้ส่งแจ้งสมาชิก'), 'success');
                 reloadOwnershipLists();
+                if (document.getElementById('uh-tbody') && typeof loadUserhomeData === 'function') loadUserhomeData();   // อยู่หน้า ทะเบียนบ้าน & สมาชิก → รีเฟรชแถวด้วย
             } catch (e) {
                 if (btn) btn.disabled = false;
                 showToast('❌ ' + e.message, 'error');
@@ -22742,7 +22743,22 @@ function uhOwnerBarHtml(r) {
     else if (o.state === 'close') { cls = 'bg-amber-50 border-amber-200 text-amber-800'; badge = '≈ ใกล้เคียงกับชื่อที่ลงทะเบียน (ตรวจตัวสะกด)'; }
     else if (o.state === 'none') { cls = isOwner ? 'bg-rose-50 border-rose-200 text-rose-800' : 'bg-slate-50 border-slate-200 text-slate-600'; badge = isOwner ? '✗ ไม่ตรงกับชื่อที่ลงทะเบียน' : 'ไม่มีชื่อนี้ในโฉนด (ตรงกับสถานะ “' + esc(r.living_status || '—') + '”)'; }
     else { cls = 'bg-slate-50 border-slate-200 text-slate-600'; badge = 'ยังไม่มีชื่อที่ลงทะเบียนให้เทียบ'; }
-    return box(cls, '<div class="text-[10px] leading-tight opacity-70">📜 เจ้าของกรรมสิทธิ์</div><div class="text-[11px] leading-snug break-words">' + nm + '</div><div class="text-[10px] font-bold mt-0.5">' + badge + '</div>', 'เจ้าของตามโฉนด: ' + o.names.join(' / '));
+    // ยืนยันสถานะไปแล้วแต่ชื่อไม่ลงรอยกับโฉนด → ปุ่มคืนสิทธิ์ (ให้สมาชิกยืนยันสถานะใหม่) อยู่ในแถบเลย
+    const needFix = r.uid && r.status_confirmed && (((o.state === 'none' || o.state === 'close') && isOwner) || (o.state === 'exact' && !isOwner && !!r.living_status));
+    const reBtn = needFix ? '<button type="button" data-uid="' + esc(r.uid) + '" data-testid="uh-owner-reconfirm" onclick="uhReconfirmFromRow(this.dataset.uid)" class="mt-1 px-2 py-0.5 rounded-md bg-white border border-current text-[10px] font-bold hover:opacity-80" title="ปลด ‘ยืนยันสถานะแล้ว’ ให้สมาชิกเลือก/ยืนยันสถานะใหม่">🔄 คืนสิทธิ์สถานะ</button>' : '';
+    return box(cls, '<div class="text-[10px] leading-tight opacity-70">📜 เจ้าของกรรมสิทธิ์</div><div class="text-[11px] leading-snug break-words">' + nm + '</div><div class="text-[10px] font-bold mt-0.5">' + badge + '</div>' + reBtn, 'เจ้าของตามโฉนด: ' + o.names.join(' / '));
+}
+// 🔄 ปุ่ม "คืนสิทธิ์สถานะ" ในหน้า ทะเบียนบ้าน & สมาชิก: ปลด "ยืนยันสถานะแล้ว" ให้สมาชิกเลือก/ยืนยันสถานะใหม่ (ใช้ member_reconfirm เดิม)
+// เติมเหตุผลให้อัตโนมัติจากผลเทียบโฉนด (แอดมินแก้ได้ก่อนยืนยัน — ข้อความนี้ถูกส่งให้สมาชิกเห็น)
+function uhReconfirmFromRow(uid) {
+    const r = (userhomeData || []).find(x => x.uid === uid);
+    let reason = '';
+    if (r && uhRegOk === true) {
+        const f = uhOwnerFlag(r), names = f.o.names.join(' / ');
+        if (f.isOwner && (f.o.state === 'none' || f.o.state === 'close')) reason = 'ชื่อที่ลงทะเบียน "' + (r.fullname || '') + '" ไม่ตรงกับเจ้าของกรรมสิทธิ์ตามโฉนดของบ้านนี้ (' + names + ') กรุณาเลือกสถานะให้ถูกต้องอีกครั้ง';
+        else if (f.nonOwnerInDeed) reason = 'ชื่อของคุณอยู่ในโฉนดของบ้านนี้ แต่สถานะที่เลือกคือ "' + (r.living_status || '') + '" กรุณายืนยันสถานะอีกครั้ง';
+    }
+    return openMemberReconfirm(uid, reason);
 }
 async function loadUhRegistry() {
     uhRegOk = null; uhRegErr = ''; uhRegByHouse = new Map(); _uhOwnMemo.clear();
@@ -23041,6 +23057,7 @@ function renderUserhomeTable() {
             <td class="p-3 text-center">
                 <div class="flex gap-1 justify-center">
                     <button onclick="viewUserhomeDetail('${escapeHtml(r.uid)}')" class="p-1.5 text-blue-600 hover:bg-blue-50 rounded-lg" title="ดูข้อมูล"><i data-lucide="eye" class="w-4 h-4"></i></button>
+                    ${r.status_confirmed && r.uid ? `<button data-uid="${escapeHtml(r.uid)}" data-testid="uh-reconfirm-btn" onclick="uhReconfirmFromRow(this.dataset.uid)" class="p-1.5 text-amber-600 hover:bg-amber-50 rounded-lg" title="คืนสิทธิ์สถานะ (ปลดยืนยันให้สมาชิกยืนยันใหม่)"><i data-lucide="rotate-ccw" class="w-4 h-4"></i></button>` : ''}
                     ${r.status_confirmed && ['เจ้าของบ้าน','เจ้าของร่วม'].includes(r.living_status) && r.uid ? `<button data-uid="${escapeHtml(r.uid)}" data-name="${escapeHtml(r.fullname || r.line_name || '').replace(/"/g,'&quot;')}" onclick="runOwnerNameRecheck('uids', [this.dataset.uid], '📜 ขอให้ ' + this.dataset.name + ' ตรวจชื่อ/โฉนด')" class="p-1.5 text-indigo-600 hover:bg-indigo-50 rounded-lg" title="ขอให้ตรวจชื่อ/เลขโฉนด (ส่งข้อความ LINE)"><i data-lucide="file-search" class="w-4 h-4"></i></button>` : ''}
                     <button onclick="syncOneUser('${escapeHtml(r.uid)}', '${escapeHtml(r.fullname || '').replace(/'/g, '&apos;')}')" class="p-1.5 text-purple-600 hover:bg-purple-50 rounded-lg" title="Sync ข้อมูล"><i data-lucide="git-merge" class="w-4 h-4"></i></button>
                     <button onclick="refreshOneLineProfile(this, '${escapeHtml(r.uid)}')" class="p-1.5 text-sky-600 hover:bg-sky-50 rounded-lg" title="อัปเดต LINE Profile"><i data-lucide="user-check" class="w-4 h-4"></i></button>
