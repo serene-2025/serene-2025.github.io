@@ -22587,6 +22587,15 @@ async function renderUserhomeView() {
                         <option value="approved">✅ แอดมินอนุมัติ</option>
                         <option value="rejected">❌ ไม่ผ่าน</option>
                     </select>
+                    <select id="uh-deedmatch" data-testid="uh-deedmatch" onchange="applyUserhomeFilters()" class="rounded-2xl border border-slate-200 px-3 py-2.5 text-sm bg-white" title="เทียบชื่อที่ลงทะเบียนกับเจ้าของกรรมสิทธิ์ตามโฉนด (land_registry)">
+                        <option value="">ทุกผลเทียบชื่อกับโฉนด</option>
+                        <option value="owner_mismatch">⚠️ เจ้าของ แต่ชื่อไม่ตรง/ใกล้เคียงโฉนด</option>
+                        <option value="nonowner_in_deed">⚠️ ไม่ใช่เจ้าของ แต่ชื่ออยู่ในโฉนด</option>
+                        <option value="exact">✅ ชื่อตรงโฉนด</option>
+                        <option value="close">🔎 ใกล้เคียง (พิมพ์ผิด)</option>
+                        <option value="none">❌ ไม่พบชื่อในโฉนด</option>
+                        <option value="nodata">⚪ ไม่มีข้อมูลโฉนดของบ้าน</option>
+                    </select>
                 </div>
             </div>
 
@@ -22644,6 +22653,122 @@ async function renderUserhomeView() {
     loadUserhomeData();
 }
 
+// ─── 📜 เจ้าของกรรมสิทธิ์ตามโฉนด (land_registry) เทียบกับชื่อที่สมาชิกลงทะเบียน ───────────
+// ใช้กติกาเดียวกับฝั่งเซิร์ฟเวอร์ (index_v22.ts: memberMatchesRegistry / closeNameOne):
+//   exact = ชื่อตรง/อยู่ในชื่อใดชื่อหนึ่งของโฉนด · close = ใกล้เคียง (พิมพ์ผิด 1–2 ตัว) · none = ไม่พบ
+// ใช้ "แสดงให้แอดมินเห็น" เท่านั้น ไม่เปลี่ยนสถานะสมาชิกอัตโนมัติ
+let uhRegByHouse = new Map();   // hnKey(บ้านเลขที่) → [{ id, house_no, soi, full_name }]
+let uhRegOk = null;             // null=ยังไม่โหลด · true=โหลดได้ · false=โหลดไม่ได้ (ไม่แสดงแถบ ไม่แสดงผลมั่ว)
+let uhRegErr = '';
+const _uhOwnMemo = new Map();
+const UH_OWN_CONFUSABLE = ['ศษส', 'รล', 'ณน', 'ทธฑฒ', 'ถฐ', 'พภ', 'ดฎ', 'ตฏ', 'ใไ', 'ิี', 'ุู', 'ึื', 'ะา', 'ขฃ', 'คฅ', 'ซศ', 'ฆค', 'ญย', 'ฬล'];
+const UH_OWN_TITLE_RE = /^\s*(นางสาว|นาง|นาย|น\.ส\.|ด\.ช\.|ด\.ญ\.|เด็กชาย|เด็กหญิง|คุณ|MR\.?|MRS\.?|MISS|MS\.?)\s*/i;
+const UH_OWN_SPLIT_RE = /\/|,|;|&|\sและ\s/;
+function uhHnKey(v) { return String(v ?? '').replace(/\s+/g, '').toLowerCase().replace(/\d+/g, d => d.replace(/^0+(?=\d)/, '')); }
+function uhOwnNorm(x) { return String(x ?? '').replace(/^\s*(นางสาว|นาง|นาย|น\.ส\.|ด\.ช\.|ด\.ญ\.|คุณ|MR\.?|MRS\.?|MISS|MS\.?)\s*/i, '').replace(/[\s.\u200b]+/g, '').toLowerCase(); }
+function uhOwnSplit(x) { return String(x ?? '').split(UH_OWN_SPLIT_RE).map(uhOwnNorm).filter(Boolean); }
+function uhOwnExact(member, regFull) {
+    const m = uhOwnNorm(member); if (!m || m.length < 3) return false;
+    return uhOwnSplit(regFull).some(r => r.length >= 3 && (r.includes(m) || m.includes(r)));
+}
+function uhOwnFold(x) {
+    return String(x ?? '').normalize('NFC').replace(/[\u200b-\u200d\ufeff]/g, '').replace(/\u0e4d\u0e32/g, '\u0e33').replace(/เเ/g, 'แ')
+        .replace(/[\u0e47-\u0e4e]/g, '').replace(/ๆ/g, '').replace(/[0-9\u0e50-\u0e59]/g, '').replace(/[^\u0e01-\u0e5b a-zA-Z]/g, '').toLowerCase();
+}
+function uhOwnTokens(x) { return uhOwnFold(String(x ?? '').replace(UH_OWN_TITLE_RE, '')).split(/\s+/).map(t => t.trim()).filter(Boolean); }
+function uhOwnSubCost(a, b) { if (a === b) return 0; for (const g of UH_OWN_CONFUSABLE) if (g.includes(a) && g.includes(b)) return 0.5; return 1; }
+function uhOwnDist(a, b) {
+    const n = a.length, m = b.length; if (!n) return m; if (!m) return n;
+    const d = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
+    for (let i = 0; i <= n; i++) d[i][0] = i; for (let j = 0; j <= m; j++) d[0][j] = j;
+    for (let i = 1; i <= n; i++) for (let j = 1; j <= m; j++) {
+        let v = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + uhOwnSubCost(a[i - 1], b[j - 1]));
+        if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) v = Math.min(v, d[i - 2][j - 2] + 1);
+        d[i][j] = v;
+    }
+    return d[n][m];
+}
+function uhOwnCloseOne(member, owner) {
+    const a = uhOwnTokens(member), b = uhOwnTokens(owner), none = { ok: false, dist: 99, score: 0 };
+    if (!a.length || !b.length) return none;
+    const sa = a.join(''), sb = b.join(''); if (sa.length < 4 || sb.length < 4) return none;
+    const maxLen = Math.max(sa.length, sb.length); let dist;
+    if (a.length >= 2 && b.length >= 2) {
+        const df = uhOwnDist(a[0], b[0]), dl = uhOwnDist(a[a.length - 1], b[b.length - 1]);
+        const lim = (x, y) => (Math.min(x.length, y.length) <= 3 ? 1 : 2);
+        if (df > lim(a[0], b[0]) || dl > lim(a[a.length - 1], b[b.length - 1])) return none;
+        dist = df + dl;
+    } else dist = uhOwnDist(sa, sb);
+    const score = Math.max(0, 1 - dist / maxLen);
+    return { ok: dist <= 2 && score >= 0.75, dist, score };
+}
+// ผลเทียบ: { state: nodata|noname|exact|close|none, names: [ชื่อเจ้าของตามโฉนด], matched: ชื่อที่ตรง }
+function uhOwnerInfo(r) {
+    const key = uhHnKey(r.house_no) + '|' + String(r.soi ?? '').trim() + '|' + String(r.fullname ?? '').trim();
+    if (_uhOwnMemo.has(key)) return _uhOwnMemo.get(key);
+    let out;
+    let rows = uhRegByHouse.get(uhHnKey(r.house_no)) || [];
+    if (rows.length > 1 && r.soi) { const same = rows.filter(x => String(x.soi ?? '').trim() === String(r.soi).trim()); if (same.length) rows = same; }
+    const names = []; const seen = new Set();
+    rows.forEach(x => String(x.full_name ?? '').split(UH_OWN_SPLIT_RE).map(t => t.trim()).filter(Boolean).forEach(n => { const k = uhOwnNorm(n); if (k && !seen.has(k)) { seen.add(k); names.push(n); } }));
+    if (!names.length) out = { state: 'nodata', names: [], matched: '' };
+    else if (!String(r.fullname ?? '').trim()) out = { state: 'noname', names, matched: '' };
+    else {
+        const hit = names.find(n => uhOwnExact(r.fullname, n));
+        if (hit) out = { state: 'exact', names, matched: hit };
+        else {
+            let best = null;
+            names.forEach(n => { const c = uhOwnCloseOne(r.fullname, n); if (c.ok && (!best || c.dist < best.dist)) best = { dist: c.dist, n }; });
+            out = best ? { state: 'close', names, matched: best.n } : { state: 'none', names, matched: '' };
+        }
+    }
+    _uhOwnMemo.set(key, out); return out;
+}
+const UH_OWNER_LIVING = ['เจ้าของบ้าน', 'เจ้าของร่วม'];
+// หมวดสำหรับตัวกรอง: ใช้สถานะของสมาชิกประกอบ (ผู้อาศัย/ผู้เช่าไม่อยู่ในโฉนด = ปกติ)
+function uhOwnerFlag(r) {
+    const o = uhOwnerInfo(r), isOwner = UH_OWNER_LIVING.includes(r.living_status);
+    return { o, isOwner, ownerMismatch: isOwner && (o.state === 'none' || o.state === 'close'), nonOwnerInDeed: !isOwner && !!r.living_status && (o.state === 'exact') };
+}
+function uhOwnerBarHtml(r) {
+    if (uhRegOk !== true) return '';
+    const { o, isOwner } = uhOwnerFlag(r);
+    const esc = escapeHtml;
+    const box = (cls, inner, title) => '<div class="uh-own mb-1.5 rounded-lg border px-2 py-1 ' + cls + '" data-testid="uh-owner-bar" data-state="' + o.state + '"' + (title ? ' title="' + esc(title) + '"' : '') + '>' + inner + '</div>';
+    if (o.state === 'nodata') return box('bg-slate-50 border-slate-200 text-slate-400', '<div class="text-[10px] leading-tight">📜 เจ้าของกรรมสิทธิ์: <b>ไม่มีข้อมูลโฉนดของบ้านนี้</b></div>');
+    const nm = o.names.map(n => n === o.matched ? '<b class="underline decoration-2 underline-offset-2">' + esc(n) + '</b>' : '<span>' + esc(n) + '</span>').join('<span class="opacity-40"> / </span>');
+    let cls, badge;
+    if (o.state === 'exact') { cls = isOwner ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-amber-50 border-amber-200 text-amber-800'; badge = isOwner ? '✓ ตรงกับชื่อที่ลงทะเบียน' : '⚠️ ชื่ออยู่ในโฉนด แต่สถานะ “' + esc(r.living_status) + '”'; }
+    else if (o.state === 'close') { cls = 'bg-amber-50 border-amber-200 text-amber-800'; badge = '≈ ใกล้เคียงกับชื่อที่ลงทะเบียน (ตรวจตัวสะกด)'; }
+    else if (o.state === 'none') { cls = isOwner ? 'bg-rose-50 border-rose-200 text-rose-800' : 'bg-slate-50 border-slate-200 text-slate-600'; badge = isOwner ? '✗ ไม่ตรงกับชื่อที่ลงทะเบียน' : 'ไม่มีชื่อนี้ในโฉนด (ตรงกับสถานะ “' + esc(r.living_status || '—') + '”)'; }
+    else { cls = 'bg-slate-50 border-slate-200 text-slate-600'; badge = 'ยังไม่มีชื่อที่ลงทะเบียนให้เทียบ'; }
+    return box(cls, '<div class="text-[10px] leading-tight opacity-70">📜 เจ้าของกรรมสิทธิ์</div><div class="text-[11px] leading-snug break-words">' + nm + '</div><div class="text-[10px] font-bold mt-0.5">' + badge + '</div>', 'เจ้าของตามโฉนด: ' + o.names.join(' / '));
+}
+async function loadUhRegistry() {
+    uhRegOk = null; uhRegErr = ''; uhRegByHouse = new Map(); _uhOwnMemo.clear();
+    const add = (rows) => rows.forEach(x => { const k = uhHnKey(x.house_no); if (!k) return; if (!uhRegByHouse.has(k)) uhRegByHouse.set(k, []); uhRegByHouse.get(k).push(x); });
+    try {
+        const all = [];
+        for (let from = 0; ; from += 1000) {
+            const { data, error } = await supabaseClient.from('land_registry').select('id, house_no, soi, full_name').order('id').range(from, from + 999);
+            if (error) throw error;
+            all.push(...(data || [])); if (!data || data.length < 1000) break;
+        }
+        add(all); uhRegOk = true; return;
+    } catch (e1) {
+        // เบราว์เซอร์อ่านตารางตรงไม่ได้ (เช่นติด RLS) → ลองผ่าน API ของแอดมิน (ต้องมีสิทธิ์ landRegistry)
+        try {
+            const all = [];
+            for (let page = 1; page <= 60; page++) {
+                const res = await fetch(`${API_BASE_URL}/api/admin/audience/land_registry_list?q=&page=${page}`);
+                const d = await res.json(); if (!res.ok) throw new Error(d.error || ('HTTP ' + res.status));
+                all.push(...(d.items || [])); if (!d.items || d.items.length < (d.perPage || 50) || all.length >= (d.total || 0)) break;
+            }
+            add(all); uhRegOk = true; return;
+        } catch (e2) { uhRegOk = false; uhRegErr = (e2 && e2.message) || (e1 && e1.message) || 'โหลดไม่สำเร็จ'; console.warn('land_registry (userhome view):', e1, e2); }
+    }
+}
+
 async function loadUserhomeData() {
     document.getElementById('uh-tbody').innerHTML = `<tr><td colspan="12" class="p-12 text-center text-slate-400">กำลังโหลด...</td></tr>`;
     try {
@@ -22670,7 +22795,7 @@ async function loadUserhomeData() {
             userhomeData.forEach(r => { r.follow_status = statusMap[r.uid] || null; });
         }
 
-        await loadOwnerClaimMap();
+        await Promise.all([loadOwnerClaimMap(), loadUhRegistry()]);
         renderUserhomeStats(userhomeData);
 
         // populate ซอย dropdown
@@ -22810,6 +22935,7 @@ function applyUserhomeFilters() {
     const followStatus = document.getElementById('uh-follow-status')?.value || '';
     const confirmStatus = document.getElementById('uh-confirm-status')?.value || '';
     const nameCheck = document.getElementById('uh-namecheck')?.value || '';
+    const deedMatch = uhRegOk === true ? (document.getElementById('uh-deedmatch')?.value || '') : '';
 
     userhomeFiltered = userhomeData.filter(r => {
         if (soi && r.soi !== soi) return false;
@@ -22818,8 +22944,12 @@ function applyUserhomeFilters() {
         if (confirmStatus === 'confirmed' && !r.status_confirmed) return false;
         if (confirmStatus === 'unconfirmed' && r.status_confirmed) return false;
         if (nameCheck && uhNameCheckState(r) !== nameCheck) return false;
+        if (deedMatch) {
+            const f = uhOwnerFlag(r);
+            if (deedMatch === 'owner_mismatch' ? !f.ownerMismatch : deedMatch === 'nonowner_in_deed' ? !f.nonOwnerInDeed : f.o.state !== deedMatch) return false;
+        }
         if (q) {
-            const haystack = [r.fullname, r.line_name, r.house_no, r.soi, r.phone, r.email, r.line_id, r.uid]
+            const haystack = [r.fullname, r.line_name, r.house_no, r.soi, r.phone, r.email, r.line_id, r.uid, uhRegOk === true ? uhOwnerInfo(r).names.join(' ') : '']
                 .filter(Boolean).join(' ').toLowerCase();
             if (!haystack.includes(q)) return false;
         }
@@ -22831,7 +22961,7 @@ function applyUserhomeFilters() {
 
 function renderUserhomeTable() {
     if (!_uhMu.loading && Date.now() - _uhMu.at > 60000) uhMuLoad(false);   // 👤 ชิป "สิทธิ์พิเศษ" (โหลดเบื้องหลัง ไม่บล็อกตาราง)
-    document.getElementById('uh-result-count').innerText = `แสดง ${userhomeFiltered.length.toLocaleString()} รายการ จาก ${userhomeData.length.toLocaleString()} ทั้งหมด`;
+    document.getElementById('uh-result-count').innerText = `แสดง ${userhomeFiltered.length.toLocaleString()} รายการ จาก ${userhomeData.length.toLocaleString()} ทั้งหมด` + (uhRegOk === false ? ' · ⚠️ โหลดข้อมูลโฉนดไม่ได้ (' + uhRegErr + ') จึงไม่แสดงแถบเจ้าของกรรมสิทธิ์' : '');
 
     if (userhomeFiltered.length === 0) {
         document.getElementById('uh-tbody').innerHTML = `<tr><td colspan="12" class="p-12 text-center text-slate-400"><div class="text-5xl mb-2">🔍</div>ไม่พบข้อมูล</td></tr>`;
@@ -22873,6 +23003,7 @@ function renderUserhomeTable() {
                 </div>
             </td>
             <td class="p-3">
+                ${uhOwnerBarHtml(r)}
                 <div class="font-bold text-slate-800 text-sm">${escapeHtml(r.fullname || '—')}</div>
                 <div class="text-[11px] text-slate-500">LINE: <span class="uh-linename">${escapeHtml(r.line_name || '—')}</span></div>
                 <span class="uh-mu" data-mu-uid="${escapeHtml(r.uid || '')}">${uhMuChipHtml(r.uid)}</span>
