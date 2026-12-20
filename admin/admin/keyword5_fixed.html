@@ -19827,6 +19827,7 @@ const CAR_PER_PAGE = 30;
                 '<div class="text-sm bg-slate-50 rounded-xl p-3"><b>' + escapeHtml(m.fullname || m.line_name || uid) + '</b><br>' +
                 '<span class="text-xs text-slate-500">🏠 ' + escapeHtml(m.house_no || '—') + (m.soi ? ' ซอย ' + escapeHtml(m.soi) : '') + ' · ' + escapeHtml(m.living_status || '—') + ' · ' +
                 (m.status_confirmed ? '✅ ยืนยันสถานะแล้ว' : '🔓 ยังไม่ได้ยืนยันสถานะ') + '</span></div>' +
+                (() => { const rs = uhReturnState(m); return rs.state === 'waiting' ? '<div class="text-[11px] bg-sky-50 border border-sky-300 text-sky-900 rounded-xl p-2.5" data-testid="rc-already">⚠️ <b>คืนสิทธิ์ไปแล้ว</b> เมื่อ ' + escapeHtml(uhFmtRet(rs.ret.at)) + (rs.ret.by ? ' โดย ' + escapeHtml(rs.ret.by) : '') + ' · สมาชิกยังไม่ได้ยืนยันใหม่<br>กดยืนยันด้านล่างจะเป็นการ <b>คืนซ้ำ</b> และส่งแจ้งเตือนอีกครั้ง (ถ้าติ๊กส่งแจ้ง)</div>' : ''; })() +
                 '<div class="text-[11px] text-slate-700 bg-amber-50 border border-amber-100 rounded-xl p-2.5 space-y-1" data-testid="rc-explain"><b>สิ่งที่จะเกิดขึ้น</b>' +
                 '<ul class="list-disc pl-4 space-y-0.5">' +
                 '<li>ปลด "ยืนยันสถานะแล้ว" — ครั้งต่อไปที่สมาชิกเปิด CRM จะถูกพาไปยืนยันสถานะ/สิทธิ์ใหม่</li>' +
@@ -19851,6 +19852,7 @@ const CAR_PER_PAGE = 30;
                 closeModal();
                 showToast('🔄 ให้ยืนยันสิทธิ์ใหม่แล้ว' + (d.claimsReset ? ' · รีเซ็ตรายการตรวจชื่อ ' + d.claimsReset : '') + (d.approvalsCancelled ? ' · ยกเลิกคำขอผู้เช่า ' + d.approvalsCancelled : '') +
                     (d.notified ? ' · ส่งแจ้งสมาชิกแล้ว' : ' · 🔕 ไม่ได้ส่งแจ้งสมาชิก'), 'success');
+                uhRetMap[uid] = { at: d.at || new Date().toISOString(), by: d.by || null, reason: null, notified: !!d.notified }; if (uhRetOk === null) uhRetOk = true;
                 reloadOwnershipLists();
                 if (document.getElementById('uh-tbody') && typeof loadUserhomeData === 'function') loadUserhomeData();   // อยู่หน้า ทะเบียนบ้าน & สมาชิก → รีเฟรชแถวด้วย
             } catch (e) {
@@ -22596,6 +22598,9 @@ async function renderUserhomeView() {
                         <option value="close">🔎 ใกล้เคียง (พิมพ์ผิด)</option>
                         <option value="none">❌ ไม่พบชื่อในโฉนด</option>
                         <option value="nodata">⚪ ไม่มีข้อมูลโฉนดของบ้าน</option>
+                        <option value="need_return">🔄 ควรคืนสิทธิ์ (ยังไม่เคยกดคืน)</option>
+                        <option value="return_wait">⏳ คืนสิทธิ์แล้ว รอสมาชิกยืนยันใหม่</option>
+                        <option value="return_done">✓ สมาชิกยืนยันใหม่แล้ว (หลังคืนสิทธิ์)</option>
                     </select>
                 </div>
             </div>
@@ -22745,11 +22750,31 @@ function uhOwnerBarHtml(r) {
     else { cls = 'bg-slate-50 border-slate-200 text-slate-600'; badge = 'ยังไม่มีชื่อที่ลงทะเบียนให้เทียบ'; }
     // เคยเลือกสถานะไว้ (ยืนยันแล้วหรือยัง) แต่ชื่อไม่ลงรอยกับโฉนด → ปุ่มคืนสิทธิ์ (ให้สมาชิกยืนยันสถานะใหม่) อยู่ในแถบเลย
     const needFix = r.uid && !!r.living_status && (((o.state === 'none' || o.state === 'close') && isOwner) || (o.state === 'exact' && !isOwner && !!r.living_status));
-    const reBtn = needFix ? '<button type="button" data-uid="' + esc(r.uid) + '" data-testid="uh-owner-reconfirm" onclick="uhReconfirmFromRow(this.dataset.uid)" class="mt-1 px-2 py-0.5 rounded-md bg-white border border-current text-[10px] font-bold hover:opacity-80" title="' + (r.status_confirmed ? 'ปลด ‘ยืนยันสถานะแล้ว’ ให้สมาชิกเลือก/ยืนยันสถานะใหม่' : 'สมาชิกยังไม่ได้ยืนยันสถานะ — คืนสิทธิ์เพื่อรีเซ็ตรายการตรวจชื่อและส่งข้อความให้ยืนยันใหม่') + '">🔄 คืนสิทธิ์สถานะ' + (r.status_confirmed ? '' : ' (ยังไม่ยืนยัน)') + '</button>' : '';
+    const rs = uhReturnState(r);
+    const reBtn = needFix && rs.state === 'waiting' ? '<div class="mt-1 rounded-md bg-sky-50 border border-sky-300 text-sky-800 px-1.5 py-1 text-[10px] font-bold leading-snug" data-testid="uh-returned-chip" data-state="waiting">✅ คืนสิทธิ์แล้ว ' + esc(uhFmtRet(rs.ret.at)) + (rs.ret.by ? ' · โดย ' + esc(rs.ret.by) : '') + '<br><span class="font-normal">⏳ รอสมาชิกยืนยันสถานะใหม่ ' + (rs.ret.notified ? '(ส่งแจ้งแล้ว)' : '(ไม่ได้ส่งแจ้ง)') + '</span> <button type="button" data-uid="' + esc(r.uid) + '" data-testid="uh-owner-reconfirm" onclick="uhReconfirmFromRow(this.dataset.uid)" class="underline font-bold hover:opacity-80" title="คืนสิทธิ์ซ้ำ/ส่งแจ้งเตือนอีกครั้ง">ส่งเตือนอีกครั้ง</button></div>'
+        : needFix ? (rs.state === 'reconfirmed' ? '<div class="mt-1 text-[10px] font-bold text-emerald-700" data-testid="uh-returned-chip" data-state="reconfirmed">✓ สมาชิกยืนยันใหม่แล้ว (คืนสิทธิ์เมื่อ ' + esc(uhFmtRet(rs.ret.at)) + ')</div>' : '') + '<button type="button" data-uid="' + esc(r.uid) + '" data-testid="uh-owner-reconfirm" onclick="uhReconfirmFromRow(this.dataset.uid)" class="mt-1 px-2 py-0.5 rounded-md bg-white border border-current text-[10px] font-bold hover:opacity-80" title="' + (r.status_confirmed ? 'ปลด ‘ยืนยันสถานะแล้ว’ ให้สมาชิกเลือก/ยืนยันสถานะใหม่' : 'สมาชิกยังไม่ได้ยืนยันสถานะ — คืนสิทธิ์เพื่อรีเซ็ตรายการตรวจชื่อและส่งข้อความให้ยืนยันใหม่') + '">🔄 คืนสิทธิ์สถานะ' + (r.status_confirmed ? '' : ' (ยังไม่ยืนยัน)') + '</button>' : '';
     return box(cls, '<div class="text-[10px] leading-tight opacity-70">📜 เจ้าของกรรมสิทธิ์</div><div class="text-[11px] leading-snug break-words">' + nm + '</div><div class="text-[10px] font-bold mt-0.5">' + badge + '</div>' + reBtn, 'เจ้าของตามโฉนด: ' + o.names.join(' / '));
 }
 // 🔄 ปุ่ม "คืนสิทธิ์สถานะ" ในหน้า ทะเบียนบ้าน & สมาชิก: ปลด "ยืนยันสถานะแล้ว" ให้สมาชิกเลือก/ยืนยันสถานะใหม่ (ใช้ member_reconfirm เดิม)
 // เติมเหตุผลให้อัตโนมัติจากผลเทียบโฉนด (แอดมินแก้ได้ก่อนยืนยัน — ข้อความนี้ถูกส่งให้สมาชิกเห็น)
+// สถานะ "คืนสิทธิ์แล้ว" (ดึงจาก audit_log ผ่าน member_reconfirm_list): กันแอดมินกดซ้ำเพราะมองไม่เห็นว่าเคยกดแล้ว
+let uhRetMap = {};           // uid → { at, by, reason, notified }
+let uhRetOk = null;          // null=ยังไม่โหลด · true · false (โหลดไม่ได้/ไม่มีสิทธิ์ → ไม่แสดงสถานะ ปุ่มทำงานเหมือนเดิม)
+async function loadUhReturns() {
+    try {
+        const res = await fetch(`${API_BASE_URL}/api/admin/audience/member_reconfirm_list`);
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(d.error || ('HTTP ' + res.status));
+        uhRetMap = d.map || {}; uhRetOk = true;
+    } catch (e) { uhRetMap = {}; uhRetOk = false; console.warn('member_reconfirm_list:', e); }
+}
+// 'waiting' = คืนสิทธิ์แล้ว รอสมาชิกยืนยันใหม่ · 'reconfirmed' = สมาชิกยืนยันใหม่หลังคืนสิทธิ์แล้ว · '' = ยังไม่เคยคืน
+function uhReturnState(r) {
+    const ret = uhRetOk === true && r && uhRetMap[r.uid]; if (!ret) return { state: '', ret: null };
+    const at = new Date(ret.at).getTime(), conf = r.status_confirmed && r.status_confirmed_at ? new Date(r.status_confirmed_at).getTime() : 0;
+    return { state: (r.status_confirmed && conf > at) ? 'reconfirmed' : 'waiting', ret };
+}
+function uhFmtRet(iso) { try { return new Date(iso).toLocaleString('th-TH', { timeZone: 'Asia/Bangkok', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); } catch (e) { return ''; } }
 function uhReconfirmFromRow(uid) {
     const r = (userhomeData || []).find(x => x.uid === uid);
     let reason = '';
@@ -22811,7 +22836,7 @@ async function loadUserhomeData() {
             userhomeData.forEach(r => { r.follow_status = statusMap[r.uid] || null; });
         }
 
-        await Promise.all([loadOwnerClaimMap(), loadUhRegistry()]);
+        await Promise.all([loadOwnerClaimMap(), loadUhRegistry(), loadUhReturns()]);
         renderUserhomeStats(userhomeData);
 
         // populate ซอย dropdown
@@ -22951,7 +22976,8 @@ function applyUserhomeFilters() {
     const followStatus = document.getElementById('uh-follow-status')?.value || '';
     const confirmStatus = document.getElementById('uh-confirm-status')?.value || '';
     const nameCheck = document.getElementById('uh-namecheck')?.value || '';
-    const deedMatch = uhRegOk === true ? (document.getElementById('uh-deedmatch')?.value || '') : '';
+    const dmRaw = document.getElementById('uh-deedmatch')?.value || '';
+    const deedMatch = (uhRegOk === true || (/^return_/.test(dmRaw) && uhRetOk === true)) ? dmRaw : '';
 
     userhomeFiltered = userhomeData.filter(r => {
         if (soi && r.soi !== soi) return false;
@@ -22962,7 +22988,13 @@ function applyUserhomeFilters() {
         if (nameCheck && uhNameCheckState(r) !== nameCheck) return false;
         if (deedMatch) {
             const f = uhOwnerFlag(r);
-            if (deedMatch === 'owner_mismatch' ? !f.ownerMismatch : deedMatch === 'nonowner_in_deed' ? !f.nonOwnerInDeed : f.o.state !== deedMatch) return false;
+            const rsF = uhReturnState(r).state;
+            const needFixF = !!r.living_status && (f.ownerMismatch || f.nonOwnerInDeed);
+            const bad = deedMatch === 'owner_mismatch' ? !f.ownerMismatch : deedMatch === 'nonowner_in_deed' ? !f.nonOwnerInDeed
+                : deedMatch === 'need_return' ? !(needFixF && rsF !== 'waiting')
+                : deedMatch === 'return_wait' ? rsF !== 'waiting' : deedMatch === 'return_done' ? rsF !== 'reconfirmed'
+                : f.o.state !== deedMatch;
+            if (bad) return false;
         }
         if (q) {
             const haystack = [r.fullname, r.line_name, r.house_no, r.soi, r.phone, r.email, r.line_id, r.uid, uhRegOk === true ? uhOwnerInfo(r).names.join(' ') : '']
@@ -23057,7 +23089,9 @@ function renderUserhomeTable() {
             <td class="p-3 text-center">
                 <div class="flex gap-1 justify-center">
                     <button onclick="viewUserhomeDetail('${escapeHtml(r.uid)}')" class="p-1.5 text-blue-600 hover:bg-blue-50 rounded-lg" title="ดูข้อมูล"><i data-lucide="eye" class="w-4 h-4"></i></button>
-                    ${(r.status_confirmed || r.living_status) && r.uid ? `<button data-uid="${escapeHtml(r.uid)}" data-testid="uh-reconfirm-btn" onclick="uhReconfirmFromRow(this.dataset.uid)" class="p-1.5 text-amber-600 hover:bg-amber-50 rounded-lg" title="คืนสิทธิ์สถานะ (ปลดยืนยันให้สมาชิกยืนยันใหม่)"><i data-lucide="rotate-ccw" class="w-4 h-4"></i></button>` : ''}
+                    ${(r.status_confirmed || r.living_status) && r.uid ? (() => { const rs = uhReturnState(r); return rs.state === 'waiting'
+                        ? `<button data-uid="${escapeHtml(r.uid)}" data-testid="uh-reconfirm-btn" data-state="waiting" onclick="uhReconfirmFromRow(this.dataset.uid)" class="p-1.5 text-sky-600 bg-sky-50 hover:bg-sky-100 rounded-lg" title="คืนสิทธิ์แล้วเมื่อ ${escapeHtml(uhFmtRet(rs.ret.at))}${rs.ret.by ? ' โดย ' + escapeHtml(rs.ret.by) : ''} · รอสมาชิกยืนยันใหม่ (กดเพื่อส่งเตือนอีกครั้ง)"><i data-lucide="clock" class="w-4 h-4"></i></button>`
+                        : `<button data-uid="${escapeHtml(r.uid)}" data-testid="uh-reconfirm-btn" data-state="${rs.state || 'none'}" onclick="uhReconfirmFromRow(this.dataset.uid)" class="p-1.5 text-amber-600 hover:bg-amber-50 rounded-lg" title="คืนสิทธิ์สถานะ (ปลดยืนยันให้สมาชิกยืนยันใหม่)${rs.state === 'reconfirmed' ? ' · สมาชิกยืนยันใหม่แล้วหลังคืนสิทธิ์ครั้งก่อน' : ''}"><i data-lucide="rotate-ccw" class="w-4 h-4"></i></button>`; })() : ''}
                     ${r.status_confirmed && ['เจ้าของบ้าน','เจ้าของร่วม'].includes(r.living_status) && r.uid ? `<button data-uid="${escapeHtml(r.uid)}" data-name="${escapeHtml(r.fullname || r.line_name || '').replace(/"/g,'&quot;')}" onclick="runOwnerNameRecheck('uids', [this.dataset.uid], '📜 ขอให้ ' + this.dataset.name + ' ตรวจชื่อ/โฉนด')" class="p-1.5 text-indigo-600 hover:bg-indigo-50 rounded-lg" title="ขอให้ตรวจชื่อ/เลขโฉนด (ส่งข้อความ LINE)"><i data-lucide="file-search" class="w-4 h-4"></i></button>` : ''}
                     <button onclick="syncOneUser('${escapeHtml(r.uid)}', '${escapeHtml(r.fullname || '').replace(/'/g, '&apos;')}')" class="p-1.5 text-purple-600 hover:bg-purple-50 rounded-lg" title="Sync ข้อมูล"><i data-lucide="git-merge" class="w-4 h-4"></i></button>
                     <button onclick="refreshOneLineProfile(this, '${escapeHtml(r.uid)}')" class="p-1.5 text-sky-600 hover:bg-sky-50 rounded-lg" title="อัปเดต LINE Profile"><i data-lucide="user-check" class="w-4 h-4"></i></button>
