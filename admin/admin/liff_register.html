@@ -269,9 +269,25 @@
         <div class="section-title">ข้อมูลส่วนตัว 👤</div>
 
         <div class="field">
+          <label>คำนำหน้า <span>*</span></label>
+          <div class="select-wrap">
+            <select name="name_prefix" id="name-prefix" required onchange="onPrefixChange()">
+              <option value="">-- เลือกคำนำหน้า --</option>
+              <option value="นาย">นาย</option>
+              <option value="นาง">นาง</option>
+              <option value="นางสาว">นางสาว</option>
+              <option value="เด็กชาย">เด็กชาย</option>
+              <option value="เด็กหญิง">เด็กหญิง</option>
+              <option value="__other">อื่นๆ (ระบุเอง)</option>
+            </select>
+          </div>
+          <input type="text" name="name_prefix_other" id="name-prefix-other" placeholder="เช่น ดร. / พระ / คุณ" maxlength="10" autocomplete="off" style="display:none;margin-top:8px">
+        </div>
+
+        <div class="field">
           <label>ชื่อ-นามสกุล <span>*</span></label>
-          <input type="text" name="fullname" placeholder="ชื่อจริง นามสกุล" required maxlength="60" id="fullname-input" oninput="document.getElementById('fullname-count').textContent=this.value.length+'/60'">
-          <div class="char-count" id="fullname-count">0/60</div>
+          <input type="text" name="fullname" placeholder="ชื่อจริง นามสกุล (ไม่ต้องใส่คำนำหน้า)" required maxlength="50" id="fullname-input" oninput="onFullnameInput(this)">
+          <div class="char-count" id="fullname-count">0/50</div>
         </div>
 
         <div class="field">
@@ -573,6 +589,69 @@ function cancelRegister() {
   showScreen('notfound');
 }
 
+// ══════════════════════════════════════════════════════
+// 🏷️ คำนำหน้าชื่อ: เลือกจากรายการ แล้วรวมกับชื่อตอนบันทึก (fullname = คำนำหน้า + ชื่อ นามสกุล เช่น "นางสาวสมศิริฤดี คำแก้ว")
+//    ถ้าสมาชิกพิมพ์คำนำหน้าในช่องชื่อเอง ระบบจะย้ายไปช่องเลือกให้ · "น.ส." = "นางสาว"
+// ══════════════════════════════════════════════════════
+const NAME_PREFIXES = ['นางสาว', 'เด็กชาย', 'เด็กหญิง', 'นาย', 'นาง'];   // ยาวก่อนสั้น (นางสาว ก่อน นาง)
+function normPrefixTyped(t) { return String(t || '').replace(/\s+/g, ' ').trim().replace(/^(น\.?\s?ส\.?)(?=\S|\s|$)/, 'นางสาว').replace(/^(ด\.?\s?ช\.?)(?=\s|$)/, 'เด็กชาย').replace(/^(ด\.?\s?ญ\.?)(?=\s|$)/, 'เด็กหญิง'); }
+// แยก "คำนำหน้า" ออกจากต้นชื่อ → { prefix:'นางสาว'|'' , rest:'สมศิริฤดี คำแก้ว' }
+function splitNamePrefix(full, strict) {
+  const t = normPrefixTyped(full);
+  for (const p of NAME_PREFIXES) {
+    if (t.startsWith(p)) {
+      // strict = ใช้ตอนพิมพ์/เช็คความขัดแย้ง: ต้องมีเว้นวรรคหรือจุดคั่นหลังคำนำหน้า (กันชื่อจริงที่ขึ้นต้นเหมือน เช่น "นายกร") ยกเว้นคำที่ไม่ซ้ำกับชื่อทั่วไป
+      if (strict && /^(นาย|นาง)$/.test(p) && !/^\s|^\./.test(t.slice(p.length))) continue;
+      const rest = t.slice(p.length).replace(/^[.\s]+/, '').trim();
+      // กันกรณีชื่อจริงขึ้นต้นด้วยตัวอักษรเหมือนคำนำหน้า (เช่น "นายา") — ต้องมีชื่อเหลืออยู่ และถ้า p='นาง' ห้ามตามด้วย 'สาว' (ดักไว้แล้วจากลำดับ)
+      if (rest) return { prefix: p, rest };
+    }
+  }
+  return { prefix: '', rest: t };
+}
+function onPrefixChange() {
+  const sel = document.getElementById('name-prefix'), o = document.getElementById('name-prefix-other');
+  const other = sel && sel.value === '__other';
+  if (o) { o.style.display = other ? '' : 'none'; o.required = !!other; if (other) o.focus(); }
+}
+function onFullnameInput(el) {
+  const c = document.getElementById('fullname-count'); if (c) c.textContent = el.value.length + '/50';
+  // พิมพ์คำนำหน้ามาในช่องชื่อ (เช่น "นายสมชาย ใจดี") → ย้ายไปช่องเลือกให้อัตโนมัติ เมื่อเว้นวรรคหรือมีชื่อตามหลังแล้ว
+  const sel = document.getElementById('name-prefix'); if (!sel || sel.value) return;
+  const sp = splitNamePrefix(el.value, true);
+  if (sp.prefix && sp.rest.length >= 2 && /\s/.test(sp.rest)) { sel.value = sp.prefix; onPrefixChange(); el.value = sp.rest; if (c) c.textContent = el.value.length + '/50'; }
+}
+// รวมค่าจากฟอร์มเป็นชื่อเต็ม · คืน { ok, fullname, error }
+function buildFullname(fd) {
+  let sel = String(fd.get('name_prefix') || ''), name = String(fd.get('fullname') || '').replace(/\s+/g, ' ').trim();
+  if (sel && sel !== '__other') {
+    const same = splitNamePrefix(name);            // พิมพ์คำนำหน้าซ้ำกับที่เลือก ("นาย" + "นายสมชาย ใจดี") → ตัดซ้ำออก
+    const strict = splitNamePrefix(name, true);    // พิมพ์คำนำหน้า "คนละอัน" ชัดเจน → ให้ตรวจก่อน ไม่เดาให้
+    if (strict.prefix && strict.prefix !== sel) return { ok: false, error: 'คำนำหน้าที่เลือกไม่ตรงกับที่พิมพ์ในช่องชื่อ กรุณาตรวจสอบ' };
+    if (same.prefix === sel && /\s/.test(same.rest)) name = same.rest;
+  } else if (sel === '__other') {
+    const strict = splitNamePrefix(name, true); if (strict.prefix) return { ok: false, error: 'พิมพ์คำนำหน้าซ้ำในช่องชื่อ กรุณาลบออกหรือเลือกคำนำหน้าจากรายการ' };
+  }
+  let prefix = sel === '__other' ? String(fd.get('name_prefix_other') || '').replace(/\s+/g, '').trim() : sel;
+  if (!prefix) return { ok: false, error: 'กรุณาเลือกคำนำหน้า' };
+  if (prefix.length > 10) return { ok: false, error: 'คำนำหน้ายาวเกินไป' };
+  if (name.length < 2) return { ok: false, error: 'กรุณากรอกชื่อ-นามสกุล' };
+  if (!/\s/.test(name)) return { ok: false, error: 'กรุณากรอกทั้งชื่อและนามสกุล (เว้นวรรคระหว่างชื่อกับนามสกุล)' };
+  const full = prefix + name;
+  if (full.length > 60) return { ok: false, error: 'ชื่อยาวเกินไป (รวมคำนำหน้าไม่เกิน 60 ตัวอักษร)' };
+  return { ok: true, fullname: full, name };
+}
+// เติมฟอร์มจากชื่อเต็มที่บันทึกไว้ (กรณีกลับมาแก้ไข)
+function fillNameFields(form, full) {
+  const sp = splitNamePrefix(full), sel = form.elements['name_prefix'], inp = form.elements['fullname'], oth = form.elements['name_prefix_other'];
+  if (!sel || !inp) return;
+  if (sp.prefix) { sel.value = sp.prefix; inp.value = sp.rest; }
+  else { sel.value = ''; inp.value = String(full || ''); }   // ไม่มีคำนำหน้ามาตรฐาน → ให้สมาชิกเลือกเอง
+  if (oth) oth.value = '';
+  onPrefixChange();
+  const c = document.getElementById('fullname-count'); if (c) c.textContent = inp.value.length + '/50';
+}
+
 async function handleSubmit(e) {
   e.preventDefault();
   const btn = document.getElementById('submit-btn');
@@ -580,13 +659,19 @@ async function handleSubmit(e) {
   btn.textContent = '⏳ กำลังบันทึก...';
 
   const fd = new FormData(e.target);
+  const nameRes = buildFullname(fd);
+  if (!nameRes.ok) {
+    showToast(nameRes.error, 'error');
+    const ne = document.getElementById(/คำนำหน้า/.test(nameRes.error) ? 'name-prefix' : 'fullname-input'); if (ne) { try { ne.focus(); ne.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (_) {} }
+    btn.disabled = false; btn.innerHTML = '✅ ยืนยันลงทะเบียน'; return;
+  }
   const now = new Date().toISOString();
   const isNew = !(await db.from('userhome').select('uid').eq('uid', liffProfile.userId).maybeSingle()).data;
 
   const payload = {
     uid:            liffProfile.userId,
     line_name:      liffProfile.displayName || null,   // ✅ บันทึกชื่อ LINE
-    fullname:       fd.get('fullname')?.trim(),
+    fullname:       nameRes.ok ? nameRes.fullname : '',   // คำนำหน้า + ชื่อ นามสกุล
     house_no:       fd.get('house_no')?.trim(),
     soi:            fd.get('soi'),
     living_status:  fd.get('living_status'),
@@ -624,8 +709,8 @@ async function handleSubmit(e) {
   // ถูกต้องจริง (เช่น สมาชิกในบ้านเดียวกันชื่อคล้ายกัน)
   try {
     const { data: dup } = await db.from('userhome')
-      .select('uid').eq('house_no', payload.house_no).eq('fullname', payload.fullname)
-      .neq('uid', liffProfile.userId).maybeSingle();
+      .select('uid').eq('house_no', payload.house_no).ilike('fullname', '%' + nameRes.name.replace(/[%_,()\\]/g, '') + '%')   // เทียบจากชื่อ-สกุล ไม่สนคำนำหน้า (ข้อมูลเก่าอาจไม่มีคำนำหน้า)
+      .neq('uid', liffProfile.userId).limit(1).maybeSingle();
     if (dup && !confirm('พบว่ามีชื่อ "' + payload.fullname + '" บ้านเลขที่ ' + payload.house_no + ' ลงทะเบียนไว้แล้วจาก LINE บัญชีอื่น ต้องการลงทะเบียนต่อหรือไม่?')) {
       btn.disabled = false; btn.innerHTML = '✅ ยืนยันลงทะเบียน'; return;
     }
@@ -858,7 +943,7 @@ function populateSuccess(d) {
     setField(form, 'soi', d.soi);
     setField(form, 'living_status', d.living_status);
     setField(form, 'member_count', d.member_count);
-    setField(form, 'fullname', d.fullname);
+    fillNameFields(form, d.fullname);
     setField(form, 'phone', d.phone);
   }
 
