@@ -35,7 +35,7 @@
        ทุกครั้งที่ปล่อยโค้ดใหม่: แก้ "build" ใน version.json (และ APP_BUILD ด้านล่างให้ตรงกัน) + เขียน notes ว่ามีอะไรใหม่
        สมาชิกที่เปิดแอปค้างไว้จะเห็นปุ่มกระพริบด้านบน → แตะดูรายการใหม่ → กด "อัปเดตเดี๋ยวนี้" */
     (function () {
-        var APP_BUILD = '2026-12-22.1';
+        var APP_BUILD = '2026-12-22.2';
         var SEEN_KEY = 'app_build_seen';
         var FIRST_MS = Number(window.__APP_UPDATE_FIRST_MS) >= 0 ? Number(window.__APP_UPDATE_FIRST_MS) : 6000;
         var EVERY_MS = Number(window.__APP_UPDATE_EVERY_MS) > 0 ? Number(window.__APP_UPDATE_EVERY_MS) : 10 * 60 * 1000;
@@ -3939,15 +3939,20 @@
             <div class="max-w-lg mx-auto px-4 pt-6 pb-28">
                 <div class="mb-5 flex items-center gap-3">
                     <button @click="currentTab = 'home'" class="w-10 h-10 rounded-full bg-white shadow-sm flex items-center justify-center text-slate-500"><i class="fa-solid fa-arrow-left"></i></button>
-                    <div class="flex-1">
+                    <div class="flex-1 min-w-0">
                         <h2 class="text-2xl font-extrabold text-slate-800">ขอดูกล้องวงจรปิด</h2>
-                        <p class="text-xs text-slate-500">ประวัติคำขอของฉัน</p>
+                        <p class="text-xs text-slate-500" data-testid="cctv-subtitle">{{ cctvView === 'form' ? 'กรอกแบบฟอร์มคำขอ' : 'ประวัติคำขอของฉัน' }}</p>
                     </div>
-                    <button data-testid="cctv-new" @click="openCctvForm" class="px-4 py-2 bg-slate-700 rounded-2xl text-white text-sm font-bold flex items-center gap-2 shadow-md">
-                        <i class="fa-solid fa-plus"></i> ขอดู
+                    <button v-if="cctvView === 'form'" data-testid="cctv-history-btn" @click="cctvGoHistory" class="px-3.5 py-2 bg-white border border-slate-200 rounded-2xl text-slate-700 text-sm font-bold flex items-center gap-2 shadow-sm">
+                        <i class="fa-solid fa-clock-rotate-left"></i> ประวัติ<span v-if="myCctvRequests.length" class="min-w-[20px] h-5 px-1 rounded-full bg-slate-700 text-white text-[11px] font-extrabold flex items-center justify-center" data-testid="cctv-history-count">{{ myCctvRequests.length }}</span>
+                    </button>
+                    <button v-else data-testid="cctv-new" @click="openCctvForm" class="px-4 py-2 bg-slate-700 rounded-2xl text-white text-sm font-bold flex items-center gap-2 shadow-md">
+                        <i class="fa-solid fa-pen-to-square"></i> ฟอร์มขอดู
                     </button>
                 </div>
 
+                <!-- ═══ หน้าแรก = แบบฟอร์มขอดูกล้อง (ดึงชื่อ/บ้านเลขที่/เบอร์โทรจากทะเบียนสมาชิกให้อัตโนมัติ) ═══ -->
+                <div v-show="cctvView === 'form'" data-testid="cctv-form-view">
                 <div v-if="cctvContactOn()" class="mb-4 rounded-2xl border-2 border-emerald-300 bg-emerald-50 p-3.5" data-testid="cctv-contact-banner">
                     <div class="text-sm font-extrabold text-emerald-900 mb-0.5">💬 ก่อนยื่นคำขอ กรุณาติดต่อสอบถาม{{ cctvContactInfo().role || 'ประธานนิติบุคคล' }}ก่อน</div>
                     <p class="text-[11px] text-emerald-800 leading-snug mb-2">แจ้งความประสงค์และสอบถามขั้นตอน/เอกสารที่ต้องใช้ แล้วจึงกรอกแบบฟอร์มขอดูกล้องวงจรปิด</p>
@@ -3957,80 +3962,23 @@
                     </div>
                 </div>
 
-                <div v-if="cctvLoading" class="bg-white rounded-3xl p-12 text-center shadow-sm">
-                    <div class="w-10 h-10 mx-auto mb-3 border-4 border-slate-200 border-t-slate-600 rounded-full animate-spin"></div>
-                    <p class="text-sm text-slate-500 font-bold">กำลังโหลด...</p>
+                <div v-if="!cctvRulesAccepted" class="mb-4 rounded-2xl border-2 border-amber-300 bg-amber-50 p-3.5" data-testid="cctv-locked">
+                    <div class="text-sm font-extrabold text-amber-900 mb-0.5">🔒 ยังกรอกแบบฟอร์มไม่ได้</div>
+                    <p class="text-[11px] text-amber-800 leading-snug mb-2">ต้องผ่านขั้นตอน "ติดต่อประธาน" และอ่าน-ยอมรับกฎระเบียบการขอดูกล้องก่อน</p>
+                    <button type="button" @click="cctvEnter()" data-testid="cctv-start" class="px-4 py-2 rounded-xl bg-slate-800 text-white text-xs font-bold">เริ่มขั้นตอน</button>
                 </div>
 
-                <div v-else-if="myCctvRequests.length === 0" class="bg-white rounded-3xl p-10 text-center shadow-sm">
-                    <div class="text-6xl mb-3">📹</div>
-                    <p class="font-bold text-slate-700 mb-1">ยังไม่เคยขอดูกล้อง</p>
-                    <p class="text-xs text-slate-400 mb-4">กดปุ่ม "ขอดู" เพื่อยื่นคำขอ</p>
-                    <button data-testid="cctv-new-empty" @click="openCctvForm" class="px-6 py-2.5 bg-slate-700 text-white rounded-2xl font-bold text-sm">+ ขอดูกล้อง</button>
-                </div>
-
-                <div v-else class="space-y-4">
-                    <div v-for="c in myCctvRequests" :key="c.id" class="rounded-3xl shadow-md overflow-hidden border-2 bg-white"
-                         :class="{
-                             'border-emerald-400': c.status === 'approved',
-                             'border-amber-400':   c.status === 'pending',
-                             'border-rose-400':    c.status === 'rejected'
-                         }">
-                        <div class="px-4 py-2 flex items-center justify-between text-xs font-bold"
-                             :class="{
-                                 'bg-emerald-500 text-white': c.status === 'approved',
-                                 'bg-amber-500 text-white':   c.status === 'pending',
-                                 'bg-rose-500 text-white':    c.status === 'rejected'
-                             }">
-                            <span>{{ { pending:'⏳ รอตรวจสอบ', approved:'✅ อนุมัติแล้ว', rejected:'❌ ไม่อนุมัติ' }[c.status] || c.status }}</span>
-                            <span>{{ formatThaiDate(c.created_at) }}</span>
-                        </div>
-                        <div class="p-4" :data-testid="'cctv-card-' + c.id">
-                            <div class="flex items-center justify-between gap-2 mb-1.5">
-                                <span class="text-[10px] font-mono text-slate-400" data-testid="cctv-ref">{{ c.ref_no }}</span>
-                                <span v-if="c.requester_name" class="text-[11px] text-slate-500 truncate" data-testid="cctv-requester">👤 {{ c.requester_name }}<span v-if="c.requester_relation"> · {{ c.requester_relation }}</span></span>
-                            </div>
-                            <div class="text-xs font-bold text-slate-600 mb-1">📍 {{ c.camera_zone }}</div>
-                            <div class="text-xs text-slate-500 mb-2">📅 {{ formatThaiDate(c.request_date) }} <span v-if="c.time_range">⏰ {{ c.time_range }}</span><span v-if="c.incident_type" class="ml-1 px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[10px] font-bold">{{ c.incident_type }}</span></div>
-                            <div class="text-sm text-slate-700 bg-slate-50 rounded-xl p-2.5 mb-2">{{ c.reason }}</div>
-                            <template v-if="c.status === 'approved'">
-                                <div v-if="c.approved_cameras && c.approved_cameras.length" class="mb-2" data-testid="cctv-cameras">
-                                    <div class="text-[11px] font-bold text-emerald-700 mb-1">🎥 กล้องที่อนุมัติให้ดู</div>
-                                    <div class="flex flex-wrap gap-1"><span v-for="cam in c.approved_cameras" :key="cam" class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[11px] font-bold border border-emerald-200">{{ cam }}</span></div>
-                                </div>
-                                <div v-if="c.access && (c.access.valid_from || c.access.valid_until)" class="mb-2 rounded-xl p-2.5 text-xs border"
-                                     :class="{ 'bg-emerald-50 border-emerald-200 text-emerald-800': c.access.state === 'active', 'bg-amber-50 border-amber-200 text-amber-800': c.access.state === 'not_started', 'bg-rose-50 border-rose-200 text-rose-700': c.access.state === 'expired' }" data-testid="cctv-window">
-                                    <div class="font-bold">⏱ ช่วงเวลาที่ดูได้</div>
-                                    <div>{{ c.access.valid_from ? cctvFmtDT(c.access.valid_from) : 'ทันที' }} – {{ c.access.valid_until ? cctvFmtDT(c.access.valid_until) : 'ไม่กำหนด' }}</div>
-                                    <div class="mt-0.5 font-bold" data-testid="cctv-window-state">{{ { active: '● อยู่ในช่วงที่ดูได้', not_started: '● ยังไม่ถึงเวลาที่ดูได้', expired: '● หมดเวลาดูแล้ว' }[c.access.state] }}</div>
-                                </div>
-                                <a v-if="c.response_link" :href="c.response_link" target="_blank" rel="noopener" class="block text-center py-2.5 mb-2 rounded-xl bg-emerald-600 text-white text-sm font-bold" data-testid="cctv-open-link">🎬 เปิดดูภาพ</a>
-                                <div v-else-if="c.link_hidden" class="mb-2 text-[11px] text-slate-500 bg-slate-50 rounded-xl p-2.5" data-testid="cctv-link-hidden">🔒 {{ c.link_hidden === 'expired' ? 'หมดเวลาดูภาพแล้ว ลิงก์ถูกซ่อน — หากต้องการดูอีกให้ยื่นคำขอใหม่' : 'ยังไม่ถึงเวลาที่อนุญาต ลิงก์จะแสดงเมื่อถึงเวลาเริ่ม' }}</div>
-                                <div class="mb-2 text-[11px] font-bold text-rose-700 bg-rose-50 rounded-xl p-2.5">⚠️ ห้ามแคปภาพ/บันทึกหน้าจอ/เผยแพร่ภาพ ก่อนได้รับอนุญาตเด็ดขาด</div>
-                            </template>
-                            <div v-if="c.instructions" class="bg-amber-50 rounded-xl p-3 text-xs text-amber-900 mb-2" data-testid="cctv-instructions">
-                                <div class="font-bold mb-0.5">📌 คำแนะนำจากนิติบุคคล</div>
-                                {{ c.instructions }}
-                            </div>
-                            <div v-if="c.admin_remark" class="bg-indigo-50 rounded-xl p-3 text-xs text-indigo-700" data-testid="cctv-remark">
-                                <div class="font-bold mb-0.5">{{ c.status === 'rejected' ? '💬 เหตุผลที่ไม่อนุมัติ' : '💬 หมายเหตุจากนิติบุคคล' }}</div>
-                                {{ c.admin_remark }}
-                            </div>
-                        </div>
+                <div data-testid="cctv-form" class="bg-white rounded-3xl p-5 shadow-md" :class="cctvRulesAccepted ? '' : 'opacity-50 pointer-events-none select-none'">
+                    <div class="flex items-center gap-2 mb-3">
+                        <div class="text-2xl">📹</div>
+                        <h3 class="text-lg font-extrabold text-slate-800">แบบฟอร์มขอดูกล้องวงจรปิด</h3>
                     </div>
-                </div>
-            </div>
-        </div>
-
-        <!-- ═══════ CCTV Form Modal ═══════ -->
-        <div v-if="cctvFormModal && !loading" @click.self="cctvFormModal = false" data-testid="cctv-form" class="fixed inset-0 modal-bg z-50 flex items-end md:items-center justify-center p-3">
-            <div class="bg-white rounded-3xl max-w-md w-full p-5 shadow-2xl slide-up max-h-[90vh] overflow-y-auto">
-                <div class="flex items-center gap-2 mb-4">
-                    <div class="text-2xl">📹</div>
-                    <h3 class="text-lg font-extrabold text-slate-800">ขอดูกล้องวงจรปิด</h3>
-                </div>
-                <div class="space-y-3">
-                    <div class="flex items-center gap-2 text-[11px] bg-emerald-50 text-emerald-700 rounded-xl px-3 py-1.5 font-bold" data-testid="cctv-rules-chip"><i class="fa-solid fa-circle-check"></i> ยอมรับกฎระเบียบแล้ว (v{{ cctvRules ? cctvRules.version : '' }})</div>
+                    <div v-if="cctvAuto.any" class="mb-3 rounded-xl bg-sky-50 border border-sky-200 px-3 py-2 text-[11px] text-sky-800 leading-snug" data-testid="cctv-autofill">
+                        ✅ ดึงข้อมูลจากทะเบียนสมาชิกให้แล้ว (<span v-if="cctvAuto.name">ชื่อ</span><span v-if="cctvAuto.house"> · บ้านเลขที่</span><span v-if="cctvAuto.phone"> · เบอร์โทร</span>) — ถ้าผู้ขอไม่ใช่เจ้าของบัญชี LINE นี้ แก้ชื่อ/เบอร์ได้ และเลือกความเกี่ยวข้องกับบ้านให้ตรง
+                    </div>
+                    <div v-else-if="cctvMeLoaded" class="mb-3 rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-[11px] text-amber-800" data-testid="cctv-autofill-none">ไม่พบข้อมูลในทะเบียนสมาชิก กรุณากรอกชื่อ บ้านเลขที่ และเบอร์โทรเอง</div>
+                    <fieldset :disabled="!cctvRulesAccepted" class="space-y-3 border-0 p-0 m-0 min-w-0">
+                    <div v-if="cctvRulesAccepted" class="flex items-center gap-2 text-[11px] bg-emerald-50 text-emerald-700 rounded-xl px-3 py-1.5 font-bold" data-testid="cctv-rules-chip"><i class="fa-solid fa-circle-check"></i> ยอมรับกฎระเบียบแล้ว (v{{ cctvRules ? cctvRules.version : '' }})</div>
                     <div>
                         <label class="block text-xs font-bold text-slate-700 mb-1">ชื่อผู้ขอ (ชื่อ-นามสกุล) *</label>
                         <input v-model="cctvForm.requester_name" type="text" maxlength="100" data-testid="cctv-name" placeholder="ชื่อ-นามสกุลจริง" class="w-full rounded-2xl border border-slate-200 px-3 py-2.5 text-sm focus:ring-2 focus:ring-slate-400 outline-none">
@@ -4054,11 +4002,12 @@
                     <div class="grid grid-cols-2 gap-2">
                         <div>
                             <label class="block text-xs font-bold text-slate-700 mb-1">บ้านเลขที่ *</label>
-                            <input v-model="cctvForm.house_number" type="text" data-testid="cctv-house" class="w-full rounded-2xl border border-slate-200 px-3 py-2.5 text-sm focus:ring-2 focus:ring-slate-400 outline-none">
+                            <input v-model="cctvForm.house_number" type="text" data-testid="cctv-house" :readonly="cctvAuto.house_locked" :class="cctvAuto.house_locked ? 'bg-slate-100 text-slate-600' : ''" class="w-full rounded-2xl border border-slate-200 px-3 py-2.5 text-sm focus:ring-2 focus:ring-slate-400 outline-none">
+                            <p v-if="cctvAuto.house_locked" class="text-[10px] text-slate-400 mt-0.5" data-testid="cctv-house-lock">🔒 จากทะเบียนสมาชิก</p>
                         </div>
                         <div>
                             <label class="block text-xs font-bold text-slate-700 mb-1">เบอร์โทร</label>
-                            <input v-model="cctvForm.phone" type="tel" maxlength="10" inputmode="numeric"
+                            <input v-model="cctvForm.phone" data-testid="cctv-phone" type="tel" maxlength="10" inputmode="numeric"
                                    @input="cctvForm.phone = cctvForm.phone.replace(/[^0-9]/g,'').replace(/^0*/,'0')"
                                    placeholder="0xxxxxxxxx"
                                    class="w-full rounded-2xl border border-slate-200 px-3 py-2.5 text-sm focus:ring-2 focus:ring-slate-400 outline-none">
@@ -4119,14 +4068,81 @@
                                 @touchstart.prevent="cctvSigStart" @touchmove.prevent="cctvSigMove" @touchend.prevent="cctvSigEnd"></canvas>
                         <button type="button" @click="cctvSigClear" class="text-xs text-slate-400 mt-1 underline">ล้างลายเซ็น</button>
                     </div>
+                
+                    </fieldset>
+                    <div class="mt-5">
+                        <button @click="submitCctvRequest" :disabled="cctvSaving || !cctvRulesAccepted" data-testid="cctv-submit" class="w-full py-3 bg-slate-700 hover:bg-slate-800 text-white rounded-2xl font-bold flex items-center justify-center gap-2 disabled:opacity-60">
+                            <i v-if="cctvSaving" class="fa-solid fa-spinner fa-spin"></i>
+                            <i v-else class="fa-solid fa-paper-plane"></i>
+                            ส่งคำขอ
+                        </button>
+                    </div>
                 </div>
-                <div class="flex gap-2 mt-5">
-                    <button @click="cctvFormModal = false" class="flex-1 py-3 bg-slate-100 text-slate-600 rounded-2xl font-bold">ยกเลิก</button>
-                    <button @click="submitCctvRequest" :disabled="cctvSaving" data-testid="cctv-submit" class="flex-1 py-3 bg-slate-700 hover:bg-slate-800 text-white rounded-2xl font-bold flex items-center justify-center gap-2">
-                        <i v-if="cctvSaving" class="fa-solid fa-spinner fa-spin"></i>
-                        <i v-else class="fa-solid fa-paper-plane"></i>
-                        ส่งคำขอ
-                    </button>
+                </div>
+
+                <div v-if="cctvView === 'history'" data-testid="cctv-history-view">
+                <div v-if="cctvLoading" class="bg-white rounded-3xl p-12 text-center shadow-sm">
+                    <div class="w-10 h-10 mx-auto mb-3 border-4 border-slate-200 border-t-slate-600 rounded-full animate-spin"></div>
+                    <p class="text-sm text-slate-500 font-bold">กำลังโหลด...</p>
+                </div>
+
+                <div v-else-if="myCctvRequests.length === 0" class="bg-white rounded-3xl p-10 text-center shadow-sm">
+                    <div class="text-6xl mb-3">📹</div>
+                    <p class="font-bold text-slate-700 mb-1">ยังไม่เคยขอดูกล้อง</p>
+                    <p class="text-xs text-slate-400 mb-4">กลับไปกรอกแบบฟอร์มเพื่อยื่นคำขอ</p>
+                    <button data-testid="cctv-new-empty" @click="openCctvForm" class="px-6 py-2.5 bg-slate-700 text-white rounded-2xl font-bold text-sm">📝 ไปที่แบบฟอร์ม</button>
+                </div>
+
+                <div v-else class="space-y-4">
+                    <div v-for="c in myCctvRequests" :key="c.id" class="rounded-3xl shadow-md overflow-hidden border-2 bg-white"
+                         :class="{
+                             'border-emerald-400': c.status === 'approved',
+                             'border-amber-400':   c.status === 'pending',
+                             'border-rose-400':    c.status === 'rejected'
+                         }">
+                        <div class="px-4 py-2 flex items-center justify-between text-xs font-bold"
+                             :class="{
+                                 'bg-emerald-500 text-white': c.status === 'approved',
+                                 'bg-amber-500 text-white':   c.status === 'pending',
+                                 'bg-rose-500 text-white':    c.status === 'rejected'
+                             }">
+                            <span>{{ { pending:'⏳ รอตรวจสอบ', approved:'✅ อนุมัติแล้ว', rejected:'❌ ไม่อนุมัติ' }[c.status] || c.status }}</span>
+                            <span>{{ formatThaiDate(c.created_at) }}</span>
+                        </div>
+                        <div class="p-4" :data-testid="'cctv-card-' + c.id">
+                            <div class="flex items-center justify-between gap-2 mb-1.5">
+                                <span class="text-[10px] font-mono text-slate-400" data-testid="cctv-ref">{{ c.ref_no }}</span>
+                                <span v-if="c.requester_name" class="text-[11px] text-slate-500 truncate" data-testid="cctv-requester">👤 {{ c.requester_name }}<span v-if="c.requester_relation"> · {{ c.requester_relation }}</span></span>
+                            </div>
+                            <div class="text-xs font-bold text-slate-600 mb-1">📍 {{ c.camera_zone }}</div>
+                            <div class="text-xs text-slate-500 mb-2">📅 {{ formatThaiDate(c.request_date) }} <span v-if="c.time_range">⏰ {{ c.time_range }}</span><span v-if="c.incident_type" class="ml-1 px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[10px] font-bold">{{ c.incident_type }}</span></div>
+                            <div class="text-sm text-slate-700 bg-slate-50 rounded-xl p-2.5 mb-2">{{ c.reason }}</div>
+                            <template v-if="c.status === 'approved'">
+                                <div v-if="c.approved_cameras && c.approved_cameras.length" class="mb-2" data-testid="cctv-cameras">
+                                    <div class="text-[11px] font-bold text-emerald-700 mb-1">🎥 กล้องที่อนุมัติให้ดู</div>
+                                    <div class="flex flex-wrap gap-1"><span v-for="cam in c.approved_cameras" :key="cam" class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[11px] font-bold border border-emerald-200">{{ cam }}</span></div>
+                                </div>
+                                <div v-if="c.access && (c.access.valid_from || c.access.valid_until)" class="mb-2 rounded-xl p-2.5 text-xs border"
+                                     :class="{ 'bg-emerald-50 border-emerald-200 text-emerald-800': c.access.state === 'active', 'bg-amber-50 border-amber-200 text-amber-800': c.access.state === 'not_started', 'bg-rose-50 border-rose-200 text-rose-700': c.access.state === 'expired' }" data-testid="cctv-window">
+                                    <div class="font-bold">⏱ ช่วงเวลาที่ดูได้</div>
+                                    <div>{{ c.access.valid_from ? cctvFmtDT(c.access.valid_from) : 'ทันที' }} – {{ c.access.valid_until ? cctvFmtDT(c.access.valid_until) : 'ไม่กำหนด' }}</div>
+                                    <div class="mt-0.5 font-bold" data-testid="cctv-window-state">{{ { active: '● อยู่ในช่วงที่ดูได้', not_started: '● ยังไม่ถึงเวลาที่ดูได้', expired: '● หมดเวลาดูแล้ว' }[c.access.state] }}</div>
+                                </div>
+                                <a v-if="c.response_link" :href="c.response_link" target="_blank" rel="noopener" class="block text-center py-2.5 mb-2 rounded-xl bg-emerald-600 text-white text-sm font-bold" data-testid="cctv-open-link">🎬 เปิดดูภาพ</a>
+                                <div v-else-if="c.link_hidden" class="mb-2 text-[11px] text-slate-500 bg-slate-50 rounded-xl p-2.5" data-testid="cctv-link-hidden">🔒 {{ c.link_hidden === 'expired' ? 'หมดเวลาดูภาพแล้ว ลิงก์ถูกซ่อน — หากต้องการดูอีกให้ยื่นคำขอใหม่' : 'ยังไม่ถึงเวลาที่อนุญาต ลิงก์จะแสดงเมื่อถึงเวลาเริ่ม' }}</div>
+                                <div class="mb-2 text-[11px] font-bold text-rose-700 bg-rose-50 rounded-xl p-2.5">⚠️ ห้ามแคปภาพ/บันทึกหน้าจอ/เผยแพร่ภาพ ก่อนได้รับอนุญาตเด็ดขาด</div>
+                            </template>
+                            <div v-if="c.instructions" class="bg-amber-50 rounded-xl p-3 text-xs text-amber-900 mb-2" data-testid="cctv-instructions">
+                                <div class="font-bold mb-0.5">📌 คำแนะนำจากนิติบุคคล</div>
+                                {{ c.instructions }}
+                            </div>
+                            <div v-if="c.admin_remark" class="bg-indigo-50 rounded-xl p-3 text-xs text-indigo-700" data-testid="cctv-remark">
+                                <div class="font-bold mb-0.5">{{ c.status === 'rejected' ? '💬 เหตุผลที่ไม่อนุมัติ' : '💬 หมายเหตุจากนิติบุคคล' }}</div>
+                                {{ c.admin_remark }}
+                            </div>
+                        </div>
+                    </div>
+                </div>
                 </div>
             </div>
         </div>
@@ -7578,7 +7594,7 @@ ${tl ? `<table class="tl"><tr><th>#</th><th>เวลา</th><th>ผู้ดำ
                     cctvFormModal: false,
                     cctvForm: { requester_name: '', relation: '', incident_type: '', house_number: '', phone: '', camera_zone: '', camera_zone_custom: '', request_date: '', time_from: '', time_to: '', reason: '', details: '', police_report: false, police_report_no: '', consent: false },
                     cctvSaving: false, cctvSigDrawing: false, cctvSigHasDrawn: false,
-                    cctvContactModal: false, cctvContactAck: false,
+                    cctvContactModal: false, cctvContactAck: false, cctvView: 'form', cctvMe: null, cctvMeLoaded: false, cctvAuto: { name: false, house: false, phone: false, house_locked: false, any: false },
                     cctvRules: null, cctvRulesModal: false, cctvRulesLoading: false, cctvRulesErr: '', cctvRulesChecked: false, cctvRulesRead: false, cctvRulesAccepted: false,
                     cctvOptions: { relations: ['เจ้าของบ้าน', 'สมาชิกในบ้าน', 'ผู้เช่า', 'ตัวแทน/อื่น ๆ'], incidents: ['รถเสียหาย/ถูกเฉี่ยวชน', 'ทรัพย์สินสูญหาย', 'บุคคลต้องสงสัย', 'อุบัติเหตุ', 'ทะเลาะวิวาท/ก่อความรำคาญ', 'สัตว์เลี้ยง', 'อื่น ๆ'] },
 
@@ -8494,7 +8510,7 @@ ${tl ? `<table class="tl"><tr><th>#</th><th>เวลา</th><th>ผู้ดำ
                     } else this.chatAdmStopPoll();
                     this.trackCrmTab(newVal);
                     if (newVal === 'status') this.enterStatusPage();
-                    if (newVal === 'cctv') this.loadMyCctvRequests();   // โหลดใหม่ทุกครั้ง: สถานะ/ช่วงเวลาที่ดูได้เปลี่ยนตามเวลาและตามที่นิติฯ ตอบ
+                    if (newVal === 'cctv') { this.cctvView = 'form'; this.loadMyCctvRequests(); }   // โหลดใหม่ทุกครั้ง: สถานะ/ช่วงเวลาที่ดูได้เปลี่ยนตามเวลาและตามที่นิติฯ ตอบ
                     // 📹 เข้าหน้าขอดูกล้องทุกครั้ง = ต้องอ่าน+ยอมรับกฎระเบียบใหม่ก่อนกรอกฟอร์ม · ออกจากหน้า = ล้างสถานะยอมรับ
                     if (newVal === 'cctv') this.cctvEnter(); else { this.cctvRulesAccepted = false; this.cctvRulesModal = false; this.cctvFormModal = false; this.cctvContactModal = false; this.cctvContactAck = false; }
                     if (newVal === 'gallery' && this.galleryPhotos.length === 0) this.loadGalleryPhotos();
@@ -13312,14 +13328,18 @@ ${tl ? `<table class="tl"><tr><th>#</th><th>เวลา</th><th>ผู้ดำ
                 // 📹 CCTV REQUESTS (ขอดูกล้องวงจรปิด) — เรียก endpoint
                 // /api/admin/audience/ ตรงๆ เหมือนยืนยันสถานะ (เปิดสาธารณะอยู่แล้ว)
                 // ════════════════════════════════════════════════════════════
-                async loadMyCctvRequests() {
+                loadMyCctvRequests() {
                     this.cctvLoading = true;
-                    try {
-                        const res = await fetch(`${EDGE_FUNCTION_URL}/api/admin/audience/cctv_request_list_mine?uid=${this.userProfile.userId}`);
-                        const d = await res.json();
-                        this.myCctvRequests = d.items || [];
-                    } catch (e) { console.error('loadMyCctvRequests', e); }
-                    finally { this.cctvLoading = false; }
+                    const run = (async () => {
+                        try {
+                            const res = await fetch(`${EDGE_FUNCTION_URL}/api/admin/audience/cctv_request_list_mine?uid=${this.userProfile.userId}`, { headers: this.lineAuthHeaders() });
+                            const d = await res.json();
+                            this.myCctvRequests = d.items || [];
+                            this.cctvMe = d.me || null; this.cctvMeLoaded = !!res.ok;   // 🧾 ข้อมูลผู้ขอจากทะเบียนสมาชิก (ใช้เติมฟอร์ม)
+                        } catch (e) { console.error('loadMyCctvRequests', e); }
+                        finally { this.cctvLoading = false; }
+                    })();
+                    this._cctvLoadP = run; return run;
                 },
 
                 async loadCctvZones() {
@@ -13360,33 +13380,45 @@ ${tl ? `<table class="tl"><tr><th>#</th><th>เวลา</th><th>ผู้ดำ
                 },
                 cctvAcceptRules() {
                     if (!this.cctvRulesChecked || !this.cctvRules || !this.cctvRulesRead) return;
-                    this.cctvRulesAccepted = true; this.cctvRulesModal = false;
-                    if (this._cctvKeepDraft) this.openCctvForm();   // กลับมายอมรับฉบับใหม่ระหว่างกรอกฟอร์ม → เปิดฟอร์มเดิมต่อ
+                    this.cctvRulesAccepted = true; this.cctvRulesModal = false; this.cctvView = 'form';
+                    if (this._cctvKeepDraft) { this._cctvKeepDraft = false; return; }   // กลับมายอมรับฉบับใหม่ระหว่างกรอกฟอร์ม → ข้อมูล+ลายเซ็นที่กรอกไว้ยังอยู่ ใช้ต่อได้เลย
+                    this.cctvInitForm();
                 },
                 cctvDeclineRules() { this._cctvKeepDraft = false; this.cctvRulesModal = false; this.cctvRulesAccepted = false; this.cctvFormModal = false; this.currentTab = 'home'; },
+                cctvGoHistory() { this.cctvView = 'history'; this.loadMyCctvRequests(); },
 
+                // 📝 กลับไปหน้าฟอร์ม (หน้าแรกของแท็บ) — ยังไม่ผ่านด่านติดต่อประธาน/กฎระเบียบ = เริ่มขั้นตอนก่อน
                 async openCctvForm() {
-                    if (!this.cctvRulesAccepted) { await this.cctvEnter(); return; }   // ยังไม่ยอมรับกฎระเบียบ = เปิดฟอร์มไม่ได้
+                    this.cctvView = 'form';
+                    if (!this.cctvRulesAccepted) { await this.cctvEnter(); return; }
+                    this.$nextTick(() => this.cctvSigSetupCanvas());   // ไม่บังคับ: ถ้าเซ็นไว้แล้วต้องไม่หาย (สลับไปดูประวัติแล้วกลับมา)
+                },
+                // 🧾 เตรียมฟอร์ม: ดึงชื่อ/บ้านเลขที่/เบอร์โทรจากทะเบียนสมาชิก (userhome) ให้อัตโนมัติ — เรียกหลังยอมรับกฎระเบียบ และหลังส่งคำขอสำเร็จ
+                async cctvInitForm() {
+                    if (this._cctvLoadP) { try { await this._cctvLoadP; } catch (e) { /* ใช้ค่าสำรอง */ } }
                     if (this.cctvCameraZones.length === 0) await this.loadCctvZones();
-                    if (this._cctvKeepDraft) { this._cctvKeepDraft = false; this.cctvFormModal = true; this.$nextTick(() => this.cctvSigSetupCanvas()); return; }
+                    const me = this.cctvMe || {}, idc = this.idCard || {}, md = this.memberData || {};
+                    const name = String(me.fullname || idc.fullname || md.fullname || [md.first_name, md.last_name].filter(Boolean).join(' ') || '').trim();
+                    const houseReg = String(me.house_no || idc.house_no || '').trim();
+                    const house = houseReg || String(this.repairHouseNumber || this.carHouseNumber || this.complaintHouseNumber || '').trim();
+                    let phone = String(me.phone || md.phone || '').replace(/\D/g, '').slice(0, 10); if (phone && !phone.startsWith('0')) phone = '0' + phone.slice(0, 9);
+                    this.cctvAuto = { name: !!name, house: !!house, phone: !!phone, house_locked: !!houseReg, any: !!(name || house || phone) };
                     this.cctvForm = {
-                        requester_name: this.cctvForm.requester_name || (this.statusCheckResult && this.statusCheckResult.profile && this.statusCheckResult.profile.fullname) || (this.memberData && this.memberData.fullname) || '',
-                        relation: '', incident_type: '',
-                        house_number: this.repairHouseNumber || this.carHouseNumber || this.complaintHouseNumber || '',
-                        phone: this.cctvForm.phone || this.memberData?.phone || '',
+                        requester_name: name, relation: '', incident_type: '', house_number: house, phone,
                         camera_zone: this.cctvCameraZones[0] || '', camera_zone_custom: '',
                         request_date: '', time_from: '', time_to: '', reason: '', details: '', police_report: false, police_report_no: '', consent: false,
                     };
-                    this.cctvFormModal = true;
-                    this.$nextTick(() => this.cctvSigSetupCanvas());
+                    this.$nextTick(() => this.cctvSigSetupCanvas(true));
                 },
 
                 // ลายเซ็น CCTV — คัดลอก pattern เดียวกับลายเซ็นร้องเรียน (canvas แยกคนละตัว)
-                cctvSigSetupCanvas() {
+                cctvSigSetupCanvas(force) {
                     const canvas = this.$refs.cctvSigCanvas;
                     if (!canvas) return;
                     const ratio = window.devicePixelRatio || 1;
                     const rect = canvas.getBoundingClientRect();
+                    if (!rect.width) return;   // ฟอร์มซ่อนอยู่ (กำลังดูประวัติ) — ไม่ตั้งค่า เพื่อไม่ให้ลายเซ็นที่เซ็นไว้หาย
+                    if (!force && this.cctvSigHasDrawn) return;
                     canvas.width = rect.width * ratio;
                     canvas.height = rect.height * ratio;
                     const ctx = canvas.getContext('2d');
@@ -13420,7 +13452,7 @@ ${tl ? `<table class="tl"><tr><th>#</th><th>เวลา</th><th>ผู้ดำ
                 async submitCctvRequest() {
                     const f = this.cctvForm;
                     const zone = f.camera_zone === '__custom__' ? f.camera_zone_custom : f.camera_zone;
-                    if (!this.cctvRulesAccepted || !this.cctvRules) { this.cctvFormModal = false; return this.cctvEnter(); }
+                    if (!this.cctvRulesAccepted || !this.cctvRules) return this.cctvEnter();
                     if (Array.from((f.requester_name || '').trim()).length < 2) return Swal.fire('', 'กรุณากรอกชื่อผู้ขอ (ชื่อ-นามสกุล)', 'warning');
                     if (!f.relation) return Swal.fire('', 'กรุณาเลือกความเกี่ยวข้องกับบ้าน', 'warning');
                     if (!f.incident_type) return Swal.fire('', 'กรุณาเลือกประเภทเหตุที่ขอดู', 'warning');
@@ -13474,14 +13506,15 @@ ${tl ? `<table class="tl"><tr><th>#</th><th>เวลา</th><th>ผู้ดำ
                         if (!res.ok) { const err = new Error(d.error || 'ส่งคำขอไม่สำเร็จ'); err.code = d.code; err.rules = d.rules; throw err; }
 
                         Swal.fire({ icon: 'success', title: '📹 ส่งคำขอแล้ว', html: '<small>เลขที่คำขอ ' + ((d.request && d.request.ref_no) || '') + '<br>รอการตรวจสอบจากนิติบุคคล — จะแจ้งผลกลับทาง LINE</small>', timer: 2600, showConfirmButton: false });
-                        this.cctvFormModal = false;
                         await this.loadMyCctvRequests();
+                        this.cctvView = 'history';   // ส่งแล้ว → พาไปดูสถานะคำขอในหน้าประวัติ
+                        await this.cctvInitForm();   // เตรียมฟอร์มเปล่าไว้ (เติมข้อมูลผู้ขอใหม่) + ล้างลายเซ็น
                     } catch (err) {
                         if (err && err.code === 'rules_changed') {
                             // นิติฯ แก้กฎระหว่างที่กำลังกรอก → ต้องอ่าน+ยอมรับฉบับใหม่ (ข้อมูลที่กรอกไว้ยังอยู่)
                             if (err.rules) this.cctvRules = err.rules;
                             this.cctvRulesAccepted = false; this.cctvRulesChecked = false; this.cctvRulesRead = false; this.cctvRulesErr = '';
-                            this._cctvKeepDraft = true; this.cctvFormModal = false; this.cctvRulesModal = true;
+                            this._cctvKeepDraft = true; this.cctvRulesModal = true;
                             this.$nextTick(() => this.cctvRulesOnScroll());
                             Swal.fire('กฎระเบียบมีการปรับปรุง', 'กรุณาอ่านและกดยอมรับฉบับใหม่ ข้อมูลที่กรอกไว้จะยังอยู่ (ต้องเซ็นชื่อใหม่)', 'info');
                         } else Swal.fire('ไม่สำเร็จ', err.message, 'error');
