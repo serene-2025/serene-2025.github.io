@@ -35,7 +35,7 @@
        ทุกครั้งที่ปล่อยโค้ดใหม่: แก้ "build" ใน version.json (และ APP_BUILD ด้านล่างให้ตรงกัน) + เขียน notes ว่ามีอะไรใหม่
        สมาชิกที่เปิดแอปค้างไว้จะเห็นปุ่มกระพริบด้านบน → แตะดูรายการใหม่ → กด "อัปเดตเดี๋ยวนี้" */
     (function () {
-        var APP_BUILD = '2026-12-22.2';
+        var APP_BUILD = '2026-12-23.1';
         var SEEN_KEY = 'app_build_seen';
         var FIRST_MS = Number(window.__APP_UPDATE_FIRST_MS) >= 0 ? Number(window.__APP_UPDATE_FIRST_MS) : 6000;
         var EVERY_MS = Number(window.__APP_UPDATE_EVERY_MS) > 0 ? Number(window.__APP_UPDATE_EVERY_MS) : 10 * 60 * 1000;
@@ -5608,6 +5608,11 @@
                                 <div v-if="am.cc.mode === 'reject'" class="flex flex-wrap gap-1.5 mt-1.5"><button v-for="(t, i) in amCcPresetReject" :key="i" @click="am.cc.remark = t" class="px-2.5 py-1 rounded-full bg-slate-100 text-[11px] text-slate-600 text-left">{{ t }}</button></div>
                             </div>
                             <label class="flex items-center gap-2 text-sm" :class="amSel.uid ? 'text-slate-700' : 'text-slate-400'"><input type="checkbox" v-model="am.cc.notify" :disabled="!amSel.uid" class="w-4 h-4 accent-slate-700" data-testid="am-cc-notify"> ส่งข้อความแจ้งผู้ขอทาง LINE<span v-if="!amSel.uid" class="text-[11px]"> (ไม่มี LINE UID)</span></label>
+                            <label v-if="am.cc.mode === 'approve' && am.cc.guideImgs.length" class="block rounded-xl border border-sky-200 bg-sky-50 p-2.5" :class="am.cc.notify && amSel.uid ? '' : 'opacity-50'" data-testid="am-cc-guide-box">
+                                <span class="flex items-center gap-2 text-sm font-bold text-sky-900"><input type="checkbox" v-model="am.cc.guide" :disabled="!am.cc.notify || !amSel.uid" class="w-4 h-4 accent-sky-700" data-testid="am-cc-guide"> 🖼️ แนบรูปคู่มือ {{ am.cc.guideImgs.length }} รูป ต่อท้ายข้อความ</span>
+                                <span class="flex gap-1.5 mt-2 overflow-x-auto"><img v-for="(u, i) in am.cc.guideImgs" :key="i" :src="u" class="h-14 w-14 object-cover rounded-lg border border-sky-200 bg-white" loading="lazy" alt=""></span>
+                                <span class="block text-[10px] text-sky-700 mt-1.5">ส่งรวมในข้อความเดียวกับการ์ด ไม่นับโควต้าเพิ่ม · แก้รูปได้ที่ Super Admin</span>
+                            </label>
                             <div v-if="am.cc.mode === 'approve'" class="text-[11px] font-bold text-rose-700 bg-rose-50 rounded-xl p-2.5">⚠️ ข้อความที่ส่งถึงผู้ขอจะมีข้อห้าม "ห้ามแคปภาพ บันทึกหน้าจอ หรือเผยแพร่ภาพ ก่อนได้รับอนุญาตเด็ดขาด" แนบไปด้วยอัตโนมัติ</div>
                             <div v-if="amCcErrs.length || am.err" class="text-sm text-rose-600 font-medium" data-testid="am-err">{{ am.err || amCcErrs.join(' · ') }}</div>
                             <button @click="amCcSend()" :disabled="am.busy || amCcErrs.length > 0" class="w-full py-3 rounded-2xl font-bold text-sm text-white disabled:opacity-40" :class="am.cc.mode === 'approve' ? 'bg-emerald-600' : 'bg-rose-600'" data-testid="am-cc-send">{{ am.busy ? 'กำลังส่ง...' : (am.cc.mode === 'approve' ? '✅ อนุมัติและส่งผล' : '❌ ไม่อนุมัติและส่งผล') }}</button>
@@ -10244,12 +10249,16 @@ ${tl ? `<table class="tl"><tr><th>#</th><th>เวลา</th><th>ผู้ดำ
                     this.am.cc = { mode: it.status === 'rejected' ? 'reject' : 'approve', zones: Array.from(new Set([...cams, it.camera_zone].filter(Boolean))), cams, extra: '',
                         noWindow: it.status === 'approved' && !hasWin, from: it.valid_from ? this.amBkkLocal(new Date(it.valid_from).getTime()) : this.amBkkLocal(Date.now()),
                         until: it.valid_until ? this.amBkkLocal(new Date(it.valid_until).getTime()) : this.amBkkLocal(Date.now() + 7 * 86400000),
-                        link: it.response_link || '', instr: it.instructions || '', remark: it.admin_remark || '', notify: !!it.uid };
+                        link: it.response_link || '', instr: it.instructions || '', remark: it.admin_remark || '', notify: !!it.uid, guide: true, guideImgs: [] };
                     try {   // รายชื่อจุดกล้องทั้งหมด (ตั้งค่าไว้ที่ Super Admin) — โหลดไม่สำเร็จ = ใช้เฉพาะจุดที่ผู้ขอระบุ
                         const d = await this.kcaApi('cctv_camera_zones_list');
                         const zs = Array.isArray(d.zones) ? d.zones.map(z => (typeof z === 'string' ? z : (z && (z.name || z.label)) || '')).filter(Boolean) : [];
                         if (this.am.cc && this.am.selId !== null && String(this.am.selId) === String(it.id)) this.am.cc.zones = Array.from(new Set([...zs, ...this.am.cc.zones]));
                     } catch (e) { /* ใช้ค่าเดิม */ }
+                    try {   // 🖼️ รูปคู่มือที่ตั้งไว้ใน Super Admin (แนบต่อท้ายการ์ดตอนอนุมัติ) — โหลดไม่ได้ = ไม่แสดงตัวเลือกนี้
+                        const gd = await this.kcaApi('cctv_guide_get');
+                        if (this.am.cc && this.am.selId !== null && String(this.am.selId) === String(it.id)) this.am.cc.guideImgs = gd && gd.enabled !== false && Array.isArray(gd.images) ? gd.images.map(x => x.preview || x.url).filter(Boolean) : [];
+                    } catch (e) { /* ไม่มีรูปแนบ */ }
                 },
                 amCcMode(m) { if (this.am.cc) { this.am.cc.mode = m; this.am.err = ''; } },
                 amCcAddCam() { const c = this.am.cc, v = String(c.extra || '').trim().slice(0, 80); if (!v) return; if (!c.zones.includes(v)) c.zones.push(v); if (!c.cams.includes(v)) c.cams.push(v); c.extra = ''; },
@@ -10261,16 +10270,17 @@ ${tl ? `<table class="tl"><tr><th>#</th><th>เวลา</th><th>ผู้ดำ
                     const win = c.noWindow ? 'ไม่จำกัดเวลา' : ((c.from ? this.amDtFull(this.amLocalToIso(c.from)) : 'ทันที') + ' – ' + (c.until ? this.amDtFull(this.amLocalToIso(c.until)) : 'ไม่กำหนด'));
                     const go = await Swal.fire({ title: ok ? 'อนุมัติคำขอดูกล้อง?' : 'ไม่อนุมัติคำขอดูกล้อง?', icon: ok ? 'question' : 'warning',
                         html: '<div style="text-align:left;font-size:13px"><b>' + this.amEsc(it.ref_no || '') + '</b> · ' + this.amEsc(it.requester_name || '') + (ok ? '<br>🎥 ' + c.cams.map(z => this.amEsc(z)).join(' · ') + '<br>⏱ ' + this.amEsc(win) : '<br>เหตุผล: ' + this.amEsc(String(c.remark).trim())) +
-                            '<div style="margin-top:8px;font-size:12px;color:' + (c.notify ? '#047857' : '#92400e') + '">' + (c.notify ? '✅ จะส่งผลถึงผู้ขอทาง LINE ทันที' : '⚠️ จะไม่ส่งข้อความแจ้งผู้ขอ') + '</div></div>',
+                            '<div style="margin-top:8px;font-size:12px;color:' + (c.notify ? '#047857' : '#92400e') + '">' + (c.notify ? '✅ จะส่งผลถึงผู้ขอทาง LINE ทันที' + (ok && c.guide && c.guideImgs && c.guideImgs.length ? ' พร้อมรูปคู่มือ ' + c.guideImgs.length + ' รูป' : '') : '⚠️ จะไม่ส่งข้อความแจ้งผู้ขอ') + '</div></div>',
                         showCancelButton: true, confirmButtonText: ok ? 'อนุมัติ' : 'ไม่อนุมัติ', cancelButtonText: 'ยกเลิก', confirmButtonColor: ok ? '#059669' : '#e11d48' });
                     if (!go.isConfirmed) return;
                     this.am.busy = true; this.am.err = '';
                     const body = { id: it.id, status: ok ? 'approved' : 'rejected', adminRemark: String(c.remark || '').trim(), instructions: String(c.instr || '').trim(), notify: !!c.notify };
+                    if (ok && c.notify && c.guideImgs && c.guideImgs.length) body.attachGuide = !!c.guide;
                     if (ok) { body.responseLink = String(c.link || '').trim(); body.approvedCameras = c.cams.slice(); body.validFrom = c.noWindow ? null : this.amLocalToIso(c.from); body.validUntil = c.noWindow ? null : this.amLocalToIso(c.until); }
                     try {
                         const d = await this.kcaApi('cctv_request_update', { method: 'POST', body: JSON.stringify(body) });
                         await this.amLoad(); this.amCloseSel();
-                        const msg = (ok ? 'อนุมัติแล้ว' : 'ไม่อนุมัติแล้ว') + (d.notified === true ? ' · แจ้งผู้ขอทาง LINE แล้ว' : d.notified === false ? ' · แต่ส่งข้อความถึงผู้ขอไม่สำเร็จ' : '');
+                        const msg = (ok ? 'อนุมัติแล้ว' : 'ไม่อนุมัติแล้ว') + (d.notified === true ? ' · แจ้งผู้ขอทาง LINE แล้ว' + (d.guide_sent ? ' (แนบรูปคู่มือ ' + d.guide_sent + ' รูป)' : (ok && body.attachGuide ? ' (รูปคู่มือส่งไม่สำเร็จ ส่งเฉพาะการ์ด)' : '')) : d.notified === false ? ' · แต่ส่งข้อความถึงผู้ขอไม่สำเร็จ' : '');
                         Swal.fire({ toast: true, position: 'top', icon: d.notified === false ? 'warning' : 'success', title: msg, showConfirmButton: false, timer: 2600 });
                         if (d.degraded) Swal.fire({ icon: 'info', title: 'ยังไม่ได้รัน migration_cctv_v2.sql', text: 'บันทึกกล้อง/ช่วงเวลา/คำแนะนำไม่ได้ (บันทึกเฉพาะสถานะ ลิงก์ และหมายเหตุ)' });
                     } catch (e) { this.amFail(e); } finally { this.am.busy = false; }
