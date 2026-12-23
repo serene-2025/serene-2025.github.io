@@ -4208,6 +4208,11 @@ async function updateAllUserProfiles() {
         // ═══ 🖼️ ข้อความ+ปุ่มตอบกลับเมื่อสมาชิกส่งรูป (UI เริ่ม)
         // ตั้งค่าข้อความที่บอทตอบเมื่อสมาชิกส่งรูปเข้า LINE + ปุ่มหัวข้อ (Quick Reply) · เก็บที่เซิร์ฟเวอร์ (image_reply_get/save/reset) — ข้อจำกัดตาม LINE
         let irData = null, irErr = '', irAt = 0, irDraft = null, irBusy = false, irServerErr = '';
+        // 3 ชุดตามผล AI: slip = เป็นสลิป · other = ไม่ใช่สลิป · unknown = AI ไม่แน่ใจ/ใช้ไม่ได้ (ฟิลด์ text/items ระดับบนสุดของ config)
+        const IR_TABS = [['slip', '🧾 รูปสลิป'], ['other', '🖼️ รูปอื่น (ไม่ใช่สลิป)'], ['unknown', '❓ AI ไม่แน่ใจ/ใช้ไม่ได้']];
+        const IR_TAB_HINT = { slip: 'AI ตรวจแล้วเป็นสลิปโอนเงิน — แนะนำให้บอกสมาชิกกดปุ่มบันทึกสลิปในระบบเอง', other: 'AI ตรวจแล้วไม่ใช่สลิป (เช่น รูปรถ รูปปัญหาในหมู่บ้าน)', unknown: 'AI อ่านรูปไม่ได้/ไม่มั่นใจ/ปิดใช้งานอยู่ — ใช้ข้อความกลางๆ ที่ครอบคลุมทุกกรณี' };
+        const irSetOf = (c, t) => t === 'slip' ? c.slip : t === 'other' ? c.other : { text: c.text, items: c.items };
+        const irCur = () => irDraft.sets[irDraft.tab];
         const IR_LIM = { items: 13, label: 20, text: 1000, send: 300, uri: 1000 };
         const IR_KINDS = { fee: 'บันทึกค่าส่วนกลาง (ลิงก์ระบบ)', message: 'ส่งข้อความกลับ', uri: 'เปิดลิงก์เว็บ' };
         async function loadIr(force) {
@@ -4225,14 +4230,14 @@ async function updateAllUserProfiles() {
                 inner = `<div class="text-sm text-rose-600 font-medium flex-1" data-testid="ir-error">${escapeHtml(irErr || 'ยังไม่ได้โหลดการตั้งค่า')}</div>
                     <button onclick="irRetry()" class="px-4 py-2.5 rounded-2xl bg-white text-slate-700 font-bold text-sm border border-slate-200 hover:bg-slate-50" data-testid="ir-retry">ลองใหม่</button>`;
             } else {
-                const c = irData.config, n = c.items.length;
-                const chip = `<span class="px-2 py-0.5 rounded-full ${n ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-600'} text-[11px] font-bold" data-testid="ir-status">${n ? n + ' ปุ่ม' : 'ไม่มีปุ่ม · ข้อความล้วน'}</span>`;
-                const labels = c.items.slice(0, 8).map(i => `<span class="px-2.5 py-1 rounded-full bg-white border border-slate-200 text-[12px] text-slate-700 font-medium">${escapeHtml(i.label)}</span>`).join('') + (n > 8 ? `<span class="text-[12px] text-slate-400 self-center">+${n - 8}</span>` : '');
-                const warn = (c.items.some(i => i.kind === 'fee') && irData.feeUrlReady === false) ? `<div class="mt-2 text-[12px] text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-1.5" data-testid="ir-fee-warn">⚠️ ยังไม่ได้ตั้งลิงก์ LIFF ของหน้าบันทึกค่าส่วนกลาง — ปุ่ม "บันทึกค่าส่วนกลาง" จะไม่แสดงใน LINE จนกว่าจะตั้งค่า</div>` : '';
+                const c = irData.config;
+                const warnFee = IR_TABS.some(([t]) => irSetOf(c, t).items.some(i => i.kind === 'fee')) && irData.feeUrlReady === false;
+                const rowsH = IR_TABS.map(([t, lab]) => { const st = irSetOf(c, t), n = st.items.length; return `<div class="flex flex-wrap items-start gap-2 py-1" data-testid="ir-row-${t}"><span class="shrink-0 text-[12px] font-bold text-slate-700 w-44">${lab}</span><span class="text-[12px] text-slate-500 whitespace-pre-line line-clamp-1 flex-1 min-w-0" data-testid="ir-text-${t}">${escapeHtml(st.text)}</span><span class="px-2 py-0.5 rounded-full ${n ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-600'} text-[11px] font-bold">${n ? n + ' ปุ่ม' : 'ไม่มีปุ่ม'}</span></div>`; }).join('');
+                const warn = warnFee ? `<div class="mt-2 text-[12px] text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-1.5" data-testid="ir-fee-warn">⚠️ ยังไม่ได้ตั้งหน้า LIFF สำหรับบันทึกค่าส่วนกลาง — ปุ่ม "บันทึกค่าส่วนกลาง" จะไม่แสดงในแชทจนกว่าจะตั้งค่า</div>` : '';
                 inner = `<div class="flex-1 min-w-0">
-                        <div class="flex flex-wrap items-center gap-2"><span class="font-bold text-slate-800">ข้อความ+ปุ่มตอบกลับเมื่อสมาชิกส่งรูป</span>${chip}${irData.custom ? '' : '<span class="text-[11px] text-slate-400">ค่าเริ่มต้น</span>'}</div>
-                        <div class="mt-1 text-[12px] text-slate-500 whitespace-pre-line line-clamp-2" data-testid="ir-text">${escapeHtml(c.text)}</div>
-                        ${n ? `<div class="mt-2 flex flex-wrap gap-1.5" data-testid="ir-chips">${labels}</div>` : ''}${warn}
+                        <div class="flex flex-wrap items-center gap-2"><span class="font-bold text-slate-800">ข้อความ+ปุ่มตอบกลับเมื่อสมาชิกส่งรูป</span><span class="px-2 py-0.5 rounded-full bg-sky-100 text-sky-700 text-[11px] font-bold" data-testid="ir-status">ตอบตามผล AI 3 แบบ</span>${irData.custom ? '' : '<span class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 text-[11px]">ค่าเริ่มต้น</span>'}</div>
+                        <div class="mt-2 divide-y divide-slate-100">${rowsH}</div>${warn}
+                        <div class="mt-1 text-[11px] text-slate-400" data-testid="ir-quiet-note">${c.quiet_sec > 0 ? `ส่งรูปประเภทเดียวกันติดกัน ตอบแค่รูปแรก (ภายใน ${c.quiet_sec} วินาที)` : 'ตอบทุกรูป (ไม่กันตอบซ้ำ)'}</div>
                     </div>
                     <button onclick="openIrEditor()" class="px-5 py-2.5 rounded-2xl bg-sky-600 text-white font-bold text-sm hover:bg-sky-700 transition flex items-center gap-2 whitespace-nowrap" data-testid="ir-open"><i data-lucide="settings-2" class="w-4 h-4"></i> ตั้งค่า</button>`;
             }
@@ -4276,8 +4281,8 @@ async function updateAllUserProfiles() {
         }
         function openIrEditor() {
             if (!irData) return;
-            const c = irData.config;
-            irDraft = { text: c.text, items: c.items.map(i => ({ kind: i.kind, label: i.label, text: i.text || '', uri: i.uri || '' })) };
+            const c = irData.config, cp = (st) => ({ text: st.text, items: st.items.map(i => ({ kind: i.kind, label: i.label, text: i.text || '', uri: i.uri || '' })) });
+            irDraft = { tab: 'slip', quiet_sec: c.quiet_sec === undefined ? 30 : c.quiet_sec, sets: { slip: cp(c.slip), other: cp(c.other), unknown: cp({ text: c.text, items: c.items }) } };
             irServerErr = '';
             document.getElementById('modal-title').innerText = 'ตั้งค่าตอบกลับเมื่อสมาชิกส่งรูป';
             irRenderEditor();
@@ -4285,14 +4290,23 @@ async function updateAllUserProfiles() {
             setTimeout(() => { ov.classList.remove('opacity-0'); document.getElementById('modal-container').classList.remove('scale-95'); }, 10);
         }
         function irPreviewHtml() {
-            const d = irDraft;
+            const d = irCur();
             const chips = d.items.map(i => `<span class="shrink-0 px-3 py-1.5 rounded-full bg-white border border-sky-300 text-sky-700 text-[12px] font-semibold whitespace-nowrap" data-testid="ir-pv-chip">${escapeHtml(String(i.label || '').trim() || '…')}</span>`).join('');
             return `<div class="rounded-2xl bg-slate-200/70 p-3"><div class="max-w-[85%] rounded-2xl rounded-tl-sm bg-white px-3 py-2 text-[13px] text-slate-700 whitespace-pre-line shadow-sm" data-testid="ir-pv-text">${escapeHtml(String(d.text || '').trim())}</div>
                 ${chips ? `<div class="mt-2 flex gap-2 overflow-x-auto pb-1">${chips}</div>` : ''}</div>
                 <div class="mt-1 text-[11px] text-slate-400">${chips ? 'ตัวอย่างที่สมาชิกเห็น (ปุ่มเลื่อนซ้าย-ขวาใน LINE)' : 'ไม่มีปุ่ม — บอทตอบเป็นข้อความล้วน'}</div>`;
         }
+        function irQuietOk() { const q = irDraft.quiet_sec; return q !== '' && Number.isInteger(Number(q)) && Number(q) >= 0 && Number(q) <= 600; }
+        function irAllOk() { return IR_TABS.every(([t]) => irValidate(irDraft.sets[t]).ok) && irQuietOk(); }
+        function irTabBar() {
+            return `<div class="flex flex-wrap gap-2" data-testid="ir-tabs">${IR_TABS.map(([t, lab]) => { const bad = !irValidate(irDraft.sets[t]).ok, on = irDraft.tab === t;
+                return `<button onclick="irTab('${t}')" class="px-3.5 py-2 rounded-2xl text-sm font-bold border ${on ? 'bg-sky-600 text-white border-sky-600' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}" data-testid="ir-tab-${t}">${lab}${bad ? ' <span class="text-rose-400">●</span>' : ''}</button>`; }).join('')}</div>
+                <div class="text-[12px] text-slate-500 -mt-2" data-testid="ir-tab-hint">${escapeHtml(IR_TAB_HINT[irDraft.tab])}</div>`;
+        }
+        function irTab(t) { if (!IR_TAB_HINT[t]) return; irDraft.tab = t; irServerErr = ''; irRenderEditor(); }
+        function irSetQuiet(v) { irDraft.quiet_sec = v === '' ? '' : Number(v); irServerErr = ''; irLive(); }
         function irRenderEditor() {
-            const d = irDraft, v = irValidate(d);
+            const d = irCur(), v = irValidate(d);
             const rows = d.items.map((it, i) => {
                 const kindSel = `<select onchange="irSetKind(${i},this.value)" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white outline-none focus:ring-2 focus:ring-sky-400" data-testid="ir-kind-${i}">${Object.keys(IR_KINDS).map(k => `<option value="${k}" ${it.kind === k ? 'selected' : ''}>${IR_KINDS[k]}</option>`).join('')}</select>`;
                 const extra = it.kind === 'message'
@@ -4318,8 +4332,9 @@ async function updateAllUserProfiles() {
                 </div>`;
             }).join('');
             document.getElementById('modal-content').innerHTML = `<div class="space-y-5" data-testid="ir-editor">
+                <div class="space-y-2" id="ir-tabs-wrap">${irTabBar()}</div>
                 <div>
-                    <div class="flex justify-between"><label class="text-sm font-bold text-slate-700">ข้อความที่บอทตอบเมื่อสมาชิกส่งรูป</label><span class="text-[11px] text-slate-400" id="ir-tc">${cqLen(d.text)}/${IR_LIM.text}</span></div>
+                    <div class="flex justify-between"><label class="text-sm font-bold text-slate-700">ข้อความที่บอทตอบ — ${escapeHtml((IR_TABS.find(x => x[0] === irDraft.tab) || [])[1] || '')}</label><span class="text-[11px] text-slate-400" id="ir-tc">${cqLen(d.text)}/${IR_LIM.text}</span></div>
                     <textarea rows="5" oninput="irSetText(this.value)" class="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 text-sm outline-none focus:ring-2 focus:ring-sky-400" data-testid="ir-textarea">${escapeHtml(d.text)}</textarea>
                     <div class="text-[11px] text-slate-400 mt-1">ขึ้นบรรทัดใหม่ได้ · แอดมินยังได้รับแจ้งเตือนรูปทุกครั้งเหมือนเดิม</div>
                 </div>
@@ -4329,18 +4344,25 @@ async function updateAllUserProfiles() {
                     <div class="mt-2 space-y-2">${rows || '<div class="text-sm text-slate-400 p-3 rounded-2xl bg-white/60 border border-dashed border-slate-300" data-testid="ir-empty">ยังไม่มีปุ่ม — กด "เพิ่มปุ่ม" (ถ้าไม่มีปุ่ม บอทจะตอบเป็นข้อความล้วน)</div>'}</div>
                 </div>
                 <div><div class="text-sm font-bold text-slate-700 mb-1">ตัวอย่าง</div><div id="ir-preview" data-testid="ir-preview">${irPreviewHtml()}</div></div>
+                <div class="rounded-2xl bg-white/80 border border-slate-200 p-3" data-testid="ir-quiet-box">
+                    <label class="text-sm font-bold text-slate-700">กันตอบซ้ำเมื่อส่งหลายรูปติดกัน</label>
+                    <div class="mt-1 flex items-center gap-2 text-sm text-slate-600">ส่งรูปประเภทเดียวกันภายใน <input type="number" min="0" max="600" value="${irDraft.quiet_sec}" oninput="irSetQuiet(this.value)" class="w-20 px-2 py-1.5 rounded-xl border border-slate-200 text-sm text-center outline-none focus:ring-2 focus:ring-sky-400" data-testid="ir-quiet"> วินาที → ตอบแค่รูปแรก <span class="text-[11px] text-slate-400">(0 = ตอบทุกรูป)</span></div>
+                    <div class="text-[11px] text-rose-600 mt-1 ${irQuietOk() ? 'hidden' : ''}" id="ir-quiet-err" data-testid="ir-quiet-err">ใส่เลขจำนวนเต็ม 0–600</div>
+                </div>
                 <div class="text-sm text-rose-600 font-medium ${v.top.length || irServerErr ? '' : 'hidden'}" id="ir-top-err" data-testid="ir-top-err">${escapeHtml(irServerErr || v.top.join(' · '))}</div>
                 <div class="flex flex-col-reverse sm:flex-row gap-3">
                     <button onclick="irReset()" class="sm:flex-none px-5 py-3 rounded-2xl bg-slate-100 text-slate-600 font-bold text-sm hover:bg-slate-200" data-testid="ir-reset">คืนค่าเริ่มต้น</button>
                     <button onclick="closeModal()" class="sm:flex-none px-5 py-3 rounded-2xl bg-slate-100 text-slate-600 font-bold text-sm hover:bg-slate-200" data-testid="ir-cancel">ยกเลิก</button>
-                    <button onclick="irSave()" id="ir-save" ${v.ok ? '' : 'disabled'} class="flex-1 px-5 py-3 rounded-2xl bg-sky-600 text-white font-bold text-sm hover:bg-sky-700 disabled:opacity-40 disabled:cursor-not-allowed" data-testid="ir-save">บันทึก</button>
+                    <button onclick="irSave()" id="ir-save" ${irAllOk() ? '' : 'disabled'} class="flex-1 px-5 py-3 rounded-2xl bg-sky-600 text-white font-bold text-sm hover:bg-sky-700 disabled:opacity-40 disabled:cursor-not-allowed" data-testid="ir-save">บันทึก</button>
                 </div></div>`;
             if (window.lucide) lucide.createIcons();
         }
         function irLive() {
-            const d = irDraft, v = irValidate(d); const set = (id, fn) => { const e = document.getElementById(id); if (e) fn(e); };
+            const d = irCur(), v = irValidate(d); const set = (id, fn) => { const e = document.getElementById(id); if (e) fn(e); };
             set('ir-preview', e => e.innerHTML = irPreviewHtml());
-            set('ir-save', e => e.disabled = !v.ok || irBusy);
+            set('ir-save', e => e.disabled = !irAllOk() || irBusy);
+            set('ir-tabs-wrap', e => e.innerHTML = irTabBar());
+            set('ir-quiet-err', e => e.classList.toggle('hidden', irQuietOk()));
             set('ir-tc', e => e.textContent = `${cqLen(d.text)}/${IR_LIM.text}`);
             set('ir-top-err', e => { const m = irServerErr || v.top.join(' · '); e.textContent = m; e.classList.toggle('hidden', !m); });
             d.items.forEach((it, i) => {
@@ -4348,23 +4370,28 @@ async function updateAllUserProfiles() {
                 set('ir-ie-' + i, e => { e.textContent = v.items[i] || ''; e.classList.toggle('hidden', !v.items[i]); const box = e.closest('[data-testid^="ir-item-"]'); if (box) { box.classList.toggle('border-rose-300', !!v.items[i]); box.classList.toggle('border-slate-200', !v.items[i]); } });
             });
         }
-        function irSetText(val) { irDraft.text = val; irServerErr = ''; irLive(); }
-        function irSetItem(i, k, val) { irDraft.items[i][k] = val; irServerErr = ''; irLive(); }
-        function irSetKind(i, k) { if (!IR_KINDS[k]) return; irDraft.items[i].kind = k; irServerErr = ''; irRenderEditor(); }
-        function irAdd() { if (irDraft.items.length >= IR_LIM.items) return; irDraft.items.push({ kind: 'message', label: '', text: '', uri: '' }); irServerErr = ''; irRenderEditor(); const e = document.querySelector(`[data-testid="ir-label-${irDraft.items.length - 1}"]`); if (e) e.focus(); }
-        function irRemove(i) { irDraft.items.splice(i, 1); irServerErr = ''; irRenderEditor(); }
-        function irMove(i, dir) { const j = i + dir; if (j < 0 || j >= irDraft.items.length) return; const a = irDraft.items; [a[i], a[j]] = [a[j], a[i]]; irRenderEditor(); }
-        function irBody() {
-            return { text: irDraft.text.trim(), items: irDraft.items.map(i => {
+        function irSetText(val) { irCur().text = val; irServerErr = ''; irLive(); }
+        function irSetItem(i, k, val) { irCur().items[i][k] = val; irServerErr = ''; irLive(); }
+        function irSetKind(i, k) { if (!IR_KINDS[k]) return; irCur().items[i].kind = k; irServerErr = ''; irRenderEditor(); }
+        function irAdd() { const d = irCur(); if (d.items.length >= IR_LIM.items) return; d.items.push({ kind: 'message', label: '', text: '', uri: '' }); irServerErr = ''; irRenderEditor(); const e = document.querySelector(`[data-testid="ir-label-${d.items.length - 1}"]`); if (e) e.focus(); }
+        function irRemove(i) { irCur().items.splice(i, 1); irServerErr = ''; irRenderEditor(); }
+        function irMove(i, dir) { const a = irCur().items, j = i + dir; if (j < 0 || j >= a.length) return; [a[i], a[j]] = [a[j], a[i]]; irRenderEditor(); }
+        function irSetBody(st) {
+            return { text: st.text.trim(), items: st.items.map(i => {
                 const label = i.label.trim();
                 if (i.kind === 'fee') return { kind: 'fee', label };
                 if (i.kind === 'uri') return { kind: 'uri', label, uri: String(i.uri || '').trim() };
                 return { kind: 'message', label, text: String(i.text || '').trim() || label };
             }) };
         }
+        // รูปแบบที่ส่งเซิร์ฟเวอร์: text/items ระดับบนสุด = ชุด "AI ไม่แน่ใจ" (เข้ากันได้กับค่าเดิม) + slip + other + quiet_sec
+        function irBody() {
+            const u = irSetBody(irDraft.sets.unknown);
+            return { text: u.text, items: u.items, slip: irSetBody(irDraft.sets.slip), other: irSetBody(irDraft.sets.other), quiet_sec: Number(irDraft.quiet_sec) };
+        }
         async function irSave() {
             if (irBusy || !irDraft) return;
-            const v = irValidate(irDraft); if (!v.ok) { irLive(); return; }
+            if (!irAllOk()) { irLive(); return; }
             irBusy = true; const btn = document.getElementById('ir-save'); if (btn) { btn.disabled = true; btn.textContent = 'กำลังบันทึก...'; }
             try {
                 const res = await fetch(`${API_BASE_URL}/api/admin/audience/image_reply_save`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(irBody()) });
@@ -4376,11 +4403,11 @@ async function updateAllUserProfiles() {
                 irServerErr = e.message || 'บันทึกไม่สำเร็จ';
                 if (document.querySelector('[data-testid="ir-editor"]')) irLive();
             } finally {
-                irBusy = false; const b2 = document.getElementById('ir-save'); if (b2) { b2.textContent = 'บันทึก'; b2.disabled = !irValidate(irDraft).ok; }
+                irBusy = false; const b2 = document.getElementById('ir-save'); if (b2) { b2.textContent = 'บันทึก'; b2.disabled = !irAllOk(); }
             }
         }
         function irReset() {
-            showConfirmModal('คืนค่าเริ่มต้น?', 'ข้อความและปุ่มที่ตั้งไว้จะกลับเป็นแบบเดิมของระบบ (ข้อความ "ขออภัยค่ะ ระบบ AI ไม่สามารถวิเคราะห์รูปภาพได้…" + ปุ่ม "บันทึกค่าส่วนกลาง" และ "ติดต่อแอดมิน")', async () => {
+            showConfirmModal('คืนค่าเริ่มต้น?', 'ข้อความและปุ่มทั้ง 3 ชุด (รูปสลิป / รูปอื่น / AI ไม่แน่ใจ) และเวลากันตอบซ้ำ จะกลับเป็นค่าเริ่มต้นของระบบ', async () => {
                 try {
                     const res = await fetch(`${API_BASE_URL}/api/admin/audience/image_reply_reset`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
                     const d = await res.json().catch(() => ({}));
@@ -21496,6 +21523,103 @@ const CAR_PER_PAGE = 30;
             document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
         }
 
+        // ═══ 🔔 แจ้งเตือนผู้ดูแล (ประหยัดโควตา LINE) — ADMIN-NOTIFY-UI ═══
+        let anS = null;
+        function anNum(id) { const el = document.getElementById(id); return el ? Number(el.value) : NaN; }
+        function anChk(id) { const el = document.getElementById(id); return !!(el && el.checked); }
+        function anRead() {
+            if (!anS) return null;
+            return {
+                quota: { enabled: anChk('an-q-enabled'), threshold: anNum('an-q-threshold') },
+                digest: { enabled: anChk('an-d-enabled'), hour: anNum('an-d-hour'), keycard_days: anNum('an-d-kcdays'), skip_empty: anChk('an-d-skip') },
+                cctv: { sla_enabled: anChk('an-c-sla'), sla_hours: anNum('an-c-slah'), sla_repeat_hours: anNum('an-c-rep'), member_enabled: anChk('an-c-mem'), member_before_hours: anNum('an-c-memh') },
+            };
+        }
+        function anApplyDisabled() {
+            const pairs = [['an-q-enabled', ['an-q-threshold']], ['an-d-enabled', ['an-d-hour', 'an-d-kcdays', 'an-d-skip']], ['an-c-sla', ['an-c-slah', 'an-c-rep']], ['an-c-mem', ['an-c-memh']]];
+            pairs.forEach(([t, ids]) => { const on = anChk(t); ids.forEach(i => { const el = document.getElementById(i); if (el) el.disabled = !on; }); });
+            const w = document.getElementById('an-mem-warn'); if (w) w.classList.toggle('hidden', !anChk('an-c-mem'));
+        }
+        function anQuotaHtml(q) {
+            if (!q || !q.ok) return '<div class="text-xs text-rose-600" data-testid="an-quota-text">⚠️ อ่านโควตา LINE ไม่ได้: ' + escapeHtml((q && q.error) || 'ไม่ทราบสาเหตุ') + '</div>';
+            const f = (n) => n === null || n === undefined ? '—' : Number(n).toLocaleString('en-US');
+            if (q.limit === null) return '<div class="text-sm text-slate-700" data-testid="an-quota-text">ใช้ไปแล้วเดือนนี้ <b>' + f(q.used) + '</b> ข้อความ <span class="text-slate-400">(แพ็กเกจไม่จำกัดโควตา)</span></div>';
+            const pct = Math.min(100, q.pct || 0), col = pct >= 100 ? 'bg-rose-500' : pct >= 80 ? 'bg-amber-500' : 'bg-emerald-500';
+            return '<div class="flex justify-between text-sm mb-1.5"><span class="text-slate-700" data-testid="an-quota-text">ใช้ไป <b>' + f(q.used) + '</b> / ' + f(q.limit) + ' ข้อความ</span><span class="font-bold ' + (pct >= 80 ? 'text-amber-600' : 'text-emerald-600') + '">' + (q.pct ?? 0) + '%</span></div>' +
+                '<div class="h-3 rounded-full bg-slate-100 overflow-hidden"><div data-testid="an-quota-bar" class="h-full ' + col + '" style="width:' + pct + '%"></div></div>' +
+                '<div class="text-[11px] text-slate-400 mt-1.5">เหลือ ' + f(q.remaining) + ' ข้อความ · นับเฉพาะข้อความ push/broadcast (reply ไม่นับ)</div>';
+        }
+        function anRowNum(id, label, val, min, max, unit) {
+            return '<label class="flex items-center gap-2 text-xs text-slate-600"><span class="w-44">' + label + '</span><input id="' + id + '" data-testid="' + id + '" type="number" min="' + min + '" max="' + max + '" value="' + val + '" class="w-20 px-2 py-1.5 border border-slate-200 rounded-lg text-sm disabled:opacity-40"><span class="text-slate-400">' + unit + '</span></label>';
+        }
+        function anToggle(id, label, on, hint) {
+            return '<label class="flex items-start gap-2.5 cursor-pointer"><input id="' + id + '" data-testid="' + id + '" type="checkbox" ' + (on ? 'checked' : '') + ' onchange="anApplyDisabled()" class="mt-0.5 w-4 h-4 accent-cyan-600"><span><span class="font-bold text-sm text-slate-800">' + label + '</span>' + (hint ? '<span class="block text-[11px] text-slate-400">' + hint + '</span>' : '') + '</span></label>';
+        }
+        function anRender(d) {
+            const c = d.config, mut = d.muted || {};
+            const muteTag = (k) => mut[k] ? ' <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-200 text-slate-600">🔕 ปิดแจ้งเตือนระบบนี้อยู่</span>' : '';
+            const hourOpts = Array.from({ length: 24 }, (_, h) => '<option value="' + h + '"' + (c.digest.hour === h ? ' selected' : '') + '>' + String(h).padStart(2, '0') + ':00 น.</option>').join('');
+            const testBtn = (k, t) => '<button data-testid="an-test-' + k + '" onclick="anTest(\'' + k + '\',this)" class="px-3 py-1.5 bg-cyan-100 hover:bg-cyan-200 text-cyan-700 rounded-xl text-xs font-bold">' + t + '</button>';
+            document.getElementById('an-card').innerHTML =
+                '<div class="glass rounded-3xl p-5 mb-6" data-testid="an-card-body">' +
+                '<div class="flex justify-between items-start flex-wrap gap-2 mb-4"><div><div class="font-bold text-slate-800 flex items-center gap-2"><i data-lucide="gauge" class="w-5 h-5 text-cyan-600"></i>แจ้งเตือนผู้ดูแล &amp; โควตา LINE</div>' +
+                '<div class="text-xs text-slate-500 mt-1">แจ้งเตือนเน้นส่งเข้า Telegram เพื่อไม่กินโควตา LINE — ปลายทางของแต่ละเรื่องตั้งได้ที่ช่องทางด้านล่าง (ไม่ตั้ง = ใช้ Telegram หลัก)</div></div>' +
+                '<button data-testid="an-refresh" onclick="anLoad(true)" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl text-xs font-bold">🔄 อ่านโควตาใหม่</button></div>' +
+                '<div class="rounded-2xl bg-slate-50 p-4 mb-4" id="an-quota">' + anQuotaHtml(d.quota) + '</div>' +
+                '<div class="grid grid-cols-1 lg:grid-cols-3 gap-4">' +
+                '<div class="rounded-2xl border border-slate-100 p-4 space-y-3">' + anToggle('an-q-enabled', '1) เตือนเมื่อโควตา LINE ใกล้เต็ม', c.quota.enabled, 'เตือนเมื่อถึงเกณฑ์ และอีกครั้งเมื่อเต็ม (เดือนละไม่เกิน 2 ครั้ง)') + muteTag('line_quota') +
+                anRowNum('an-q-threshold', 'เตือนเมื่อใช้ถึง', c.quota.threshold, 50, 99, '%') + '<div>' + testBtn('quota', 'ทดสอบส่ง') + '</div></div>' +
+                '<div class="rounded-2xl border border-slate-100 p-4 space-y-3">' + anToggle('an-d-enabled', '2) สรุปงานประจำวัน', c.digest.enabled, 'ข้อความเดียว: กล้อง · ซ่อม · ร้องเรียน · สลิป · คีย์การ์ด · ค้างค่าส่วนกลาง · งานรอตรวจ') + muteTag('daily_digest') +
+                '<label class="flex items-center gap-2 text-xs text-slate-600"><span class="w-44">ส่งเวลา</span><select id="an-d-hour" data-testid="an-d-hour" class="px-2 py-1.5 border border-slate-200 rounded-lg text-sm disabled:opacity-40">' + hourOpts + '</select></label>' +
+                anRowNum('an-d-kcdays', 'คีย์การ์ดใกล้หมดภายใน', c.digest.keycard_days, 1, 120, 'วัน') +
+                '<label class="flex items-center gap-2 text-xs text-slate-600"><input id="an-d-skip" data-testid="an-d-skip" type="checkbox" ' + (c.digest.skip_empty ? 'checked' : '') + ' class="w-4 h-4 accent-cyan-600 disabled:opacity-40">ไม่ส่งถ้าวันนั้นไม่มีงานค้าง</label><div>' + testBtn('digest', 'ส่งตัวอย่างตอนนี้') + '</div></div>' +
+                '<div class="rounded-2xl border border-slate-100 p-4 space-y-3">' + anToggle('an-c-sla', '3) เตือนแอดมิน: คำขอกล้องค้างนาน', c.cctv.sla_enabled, 'ส่งเข้า Telegram — ไม่กินโควตา LINE') + muteTag('cctv_sla') +
+                anRowNum('an-c-slah', 'เตือนเมื่อค้างเกิน', c.cctv.sla_hours, 1, 240, 'ชั่วโมง') + anRowNum('an-c-rep', 'เตือนซ้ำทุก (0 = ไม่ซ้ำ)', c.cctv.sla_repeat_hours, 0, 240, 'ชั่วโมง') +
+                '<div class="pt-2 border-t border-slate-100">' + anToggle('an-c-mem', 'เตือนลูกบ้านก่อนหมดเวลาดูกล้อง', c.cctv.member_enabled, 'ส่งทาง LINE ถึงลูกบ้าน') + '</div>' +
+                anRowNum('an-c-memh', 'เตือนก่อนหมดเวลา', c.cctv.member_before_hours, 1, 72, 'ชั่วโมง') +
+                '<div id="an-mem-warn" data-testid="an-mem-warn" class="hidden text-[11px] text-amber-700 bg-amber-50 rounded-lg px-2 py-1.5">⚠️ ข้อความนี้เป็น LINE push — นับโควตา 1 ข้อความต่อคำขอที่เตือน</div><div>' + testBtn('cctv', 'ทดสอบส่ง') + '</div></div>' +
+                '</div>' +
+                '<div class="flex justify-between items-center flex-wrap gap-2 mt-4"><div class="text-[11px] text-slate-400">ต้องมีตัวตั้งเวลารันงาน <code class="bg-slate-100 px-1 rounded">run_admin_notify</code> ทุกชั่วโมง (ดูคู่มือ ADMIN_NOTIFY.md) · ' + (d.telegram_feature ? 'Telegram เปิดใช้งาน' : '⚠️ แพ็กเกจนี้ยังไม่เปิดฟีเจอร์ Telegram') + '</div>' +
+                '<button data-testid="an-save" onclick="anSave(this)" class="px-5 py-2 bg-cyan-600 hover:bg-cyan-700 text-white rounded-2xl font-bold text-sm">💾 บันทึกการตั้งค่า</button></div></div>';
+            anApplyDisabled();
+            if (window.lucide) lucide.createIcons();
+        }
+        async function anLoad(fresh) {
+            const el = document.getElementById('an-card'); if (!el) return;
+            if (!anS) el.innerHTML = '<div class="glass rounded-3xl p-6 mb-6 text-center text-slate-400 text-sm">⏳ กำลังโหลดการแจ้งเตือนผู้ดูแล...</div>';
+            try {
+                const res = await fetch(`${API_BASE_URL}/api/admin/audience/admin_notify_get`);
+                const d = await res.json();
+                if (!res.ok) throw new Error(d.error || 'โหลดล้มเหลว');
+                anS = d; anRender(d);
+                if (fresh) showToast('อ่านโควตาล่าสุดแล้ว', 'success');
+            } catch (e) { el.innerHTML = '<div class="glass rounded-3xl p-5 mb-6 text-rose-500 text-sm" data-testid="an-error">❌ ' + escapeHtml(e.message) + '</div>'; }
+        }
+        async function anSave(btn) {
+            const cfg = anRead(); if (!cfg) return;
+            const bad = [['an-q-threshold', 50, 99, 'เกณฑ์โควตา'], ['an-d-kcdays', 1, 120, 'จำนวนวันคีย์การ์ด'], ['an-c-slah', 1, 240, 'ชั่วโมงค้าง'], ['an-c-rep', 0, 240, 'ชั่วโมงเตือนซ้ำ'], ['an-c-memh', 1, 72, 'ชั่วโมงก่อนหมดเวลา']].find(([id, mn, mx]) => { const v = anNum(id); return !Number.isInteger(v) || v < mn || v > mx; });
+            if (bad) { showToast('ค่า "' + bad[3] + '" ต้องเป็นเลขจำนวนเต็ม ' + bad[1] + '–' + bad[2], 'error'); return; }
+            btn.disabled = true;
+            try {
+                const res = await fetch(`${API_BASE_URL}/api/admin/audience/admin_notify_save`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ config: cfg }) });
+                const d = await res.json().catch(() => ({}));
+                if (!res.ok) throw new Error(d.error || 'บันทึกไม่สำเร็จ');
+                anS.config = d.config; showToast('✅ บันทึกการตั้งค่าแจ้งเตือนผู้ดูแลแล้ว', 'success');
+            } catch (e) { showToast('❌ ' + e.message, 'error'); }
+            btn.disabled = false;
+        }
+        async function anTest(kind, btn) {
+            btn.disabled = true;
+            try {
+                const res = await fetch(`${API_BASE_URL}/api/admin/audience/admin_notify_test`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind }) });
+                const d = await res.json().catch(() => ({}));
+                if (!res.ok || d.ok === false) throw new Error(d.error || 'ส่งทดสอบไม่สำเร็จ');
+                if (d.quota) { const q = document.getElementById('an-quota'); if (q) q.innerHTML = anQuotaHtml(d.quota); }
+                showToast('📨 ส่งข้อความทดสอบแล้ว — ตรวจที่ช่องทางแจ้งเตือนของระบบนี้', 'success');
+            } catch (e) { showToast('❌ ' + e.message, 'error'); }
+            btn.disabled = false;
+        }
+
         async function renderNotificationChannelsView() {
             document.getElementById('content-area').innerHTML =
                 '<div class="slide-in p-2">' +
@@ -21506,8 +21630,9 @@ const CAR_PER_PAGE = 30;
                 '<p class="text-sm text-slate-500 mt-2 ml-1">ตั้งค่า Bot Token / Channel Access Token เองได้อิสระ — ใช้ร่วมกันได้ทุกฟีเจอร์ในระบบ</p></div>' +
                 '<button onclick="openChannelModal()" class="px-5 py-2.5 bg-cyan-500 hover:bg-cyan-600 text-white rounded-2xl font-bold text-sm flex items-center gap-2"><i data-lucide="plus" class="w-4 h-4"></i> เพิ่มช่องทาง</button>' +
                 '</div>' +
-                '<div id="channels-list"></div></div>';
+                '<div id="an-card"></div><div id="channels-list"></div></div>';
             lucide.createIcons();
+            anS = null; anLoad(false);
             await loadChannelsList();
         }
 
