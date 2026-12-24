@@ -19227,6 +19227,27 @@ const CAR_PER_PAGE = 30;
             }
             return '';
         }
+        // 🚦 ระดับความเสี่ยงของคำขอที่รอตรวจ (คำนวณฝั่งเซิร์ฟเวอร์) + เหตุผล — เสี่ยงสูงขึ้นก่อนในคิว
+        function ownerClaimRiskHtml(r) {
+            if (r.status !== 'pending' || !r.risk) return '';
+            const M = {
+                high:   { cls: 'bg-rose-50 border-rose-200 text-rose-700',       t: '🚨 เสี่ยงสูง — ตรวจเอกสารก่อนอนุมัติ' },
+                medium: { cls: 'bg-amber-50 border-amber-200 text-amber-700',   t: '⚠️ ควรตรวจก่อนอนุมัติ' },
+                low:    { cls: 'bg-emerald-50 border-emerald-200 text-emerald-700', t: '✅ เสี่ยงต่ำ — ชื่อตรงโฉนด' }
+            }[r.risk] || null;
+            if (!M) return '';
+            const reasons = (r.risk_reasons || []).map(x => '<li>' + escapeHtml(x) + '</li>').join('');
+            return '<div class="mb-2 rounded-xl border px-3 py-2 text-xs ' + M.cls + '" data-testid="oc-risk-' + escapeHtml(r.id) + '" data-risk="' + escapeHtml(r.risk) + '">' +
+                '<div class="font-bold">' + M.t + '</div>' + (reasons ? '<ul class="list-disc pl-4 mt-1 space-y-0.5">' + reasons + '</ul>' : '') + '</div>';
+        }
+        // กล่องเตือนในหน้าต่าง "อนุมัติ": ชื่อไม่ตรงโฉนด (ต้องเขียนเหตุผล) / ช่องเจ้าของเต็ม (ต้องติ๊กยืนยันอนุมัติเกินช่อง)
+        function ownerClaimApproveWarnHtml(r) {
+            let h = '';
+            if (r.name_mismatch_flag) h += '<div class="text-xs rounded-xl border border-rose-200 bg-rose-50 text-rose-700 p-2.5" data-testid="oc-warn-mismatch">🚨 ชื่อสมาชิกไม่อยู่ในโฉนดเลย — อนุมัติได้เมื่อตรวจเอกสารแล้วเท่านั้น (เช่น คู่สมรส/ผู้รับมอบอำนาจ) และ <b>ต้องระบุเหตุผลในช่องหมายเหตุ</b> ระบบจะบันทึกใน Audit Log</div>';
+            if (r.slot_full) h += '<div class="text-xs rounded-xl border border-amber-200 bg-amber-50 text-amber-800 p-2.5" data-testid="oc-warn-slot">🏠 บ้านนี้มี' + escapeHtml(r.claimed_status || 'เจ้าของ') + 'ที่ยืนยันแล้ว: <b>' + escapeHtml(r.slot_holders || '—') + '</b>' +
+                '<label class="flex items-start gap-2 mt-1.5"><input type="checkbox" id="oc-override-slot" class="mt-0.5"> <span>อนุมัติเพิ่มแม้ช่องเต็ม (ใช้เมื่อข้อมูลเดิมผิดจริง — ถ้าเปลี่ยนเจ้าของให้ใช้เมนูย้ายโฉนด)</span></label></div>';
+            return h ? '<div class="space-y-2">' + h + '</div>' : '';
+        }
         function ownerClaimDowngradeHtml(r, idx) {
             if (r.status !== 'pending' || !r.name_mismatch_flag) return '';
             const b = (to, icon, cls) => '<button data-idx="' + idx + '" data-to="' + to + '" onclick="ownerClaimDowngrade(this.dataset.idx,this.dataset.to)" data-testid="oc-downgrade-' + (to === 'ผู้อาศัย' ? 'resident' : 'tenant') + '-' + escapeHtml(r.id) + '" class="flex-1 py-2 ' + cls + ' rounded-xl text-xs font-bold">' + icon + ' เปลี่ยนเป็น' + to + '</button>';
@@ -19844,6 +19865,7 @@ const CAR_PER_PAGE = 30;
                         '<span class="text-[10px] font-bold px-2 py-0.5 rounded-full flex-shrink-0 ' + st.cls + '">' + st.icon + ' ' + st.label + '</span>' +
                         '</div>' +
                         ((memChips || lvChip) ? '<div class="flex flex-wrap gap-1 mb-2">' + memChips + lvChip + '</div>' : '') +
+                        ownerClaimRiskHtml(r) +
                         (ownerClaimSuggested(r)
                             ? '<label class="flex items-center gap-2 text-[11px] font-bold text-emerald-700 bg-emerald-50 rounded-xl p-2 mb-2"><input type="checkbox" class="oc-sel" data-id="' + escapeHtml(r.id) + '" onchange="toggleOwnerClaimSel(this)"> ✅ แนะนำอนุมัติ — ชื่อที่ลงทะเบียนตรงโฉนด และสมาชิกกดว่าถูกต้อง</label>' : '') +
                         '<div class="text-xs font-bold text-slate-600 mb-2">สถานะที่ยืนยัน: ' + escapeHtml(r.claimed_status) + '</div>' +
@@ -20094,6 +20116,7 @@ const CAR_PER_PAGE = 30;
             if (!r) return;
             const isApprove = decision === 'approved';
             const canUpdateRegistry = isApprove && r.correct_name && r.registry_id;
+            const needReason = isApprove && !!r.name_mismatch_flag;
             openFormModal((isApprove ? '✅ อนุมัติ' : '❌ ไม่อนุมัติ') + ' — ' + (r.member_fullname || r.line_name || r.house_no),
                 '<div class="space-y-3 text-left">' +
                 '<div class="text-xs text-slate-500 bg-slate-50 rounded-xl p-2.5">🏠 ' + escapeHtml(r.house_no) +
@@ -20114,7 +20137,8 @@ const CAR_PER_PAGE = 30;
                     '<option value="">ไม่ปรับ (ให้เลือกเอง)</option><option value="ผู้อาศัย"' + (r.name_mismatch_flag ? ' selected' : '') + '>🧑 ผู้อาศัย</option><option value="ผู้เช่า">🔑 ผู้เช่า</option></select></div></div>' +
                     '<div><label class="flex items-start gap-2 text-xs text-slate-600"><input type="checkbox" id="oc-unlock" checked class="mt-0.5"> ปลดล็อกให้สมาชิกกลับไปยืนยันสถานะใหม่ได้</label>' +
                     '<div class="text-[11px] text-teal-700 bg-teal-50 rounded-xl p-2.5 mt-1.5" data-testid="oc-flex-hint">📨 ถ้าติ๊กปลดล็อก + ติ๊กแจ้งสมาชิก ระบบจะส่ง <b>Flex Message "ขอให้ยืนยันสิทธิ์ใหม่"</b> พร้อมคำอธิบาย: เจ้าของบ้าน/เจ้าของร่วม = ชื่ออยู่ในโฉนด · ผู้อาศัย = สามี ภรรยา แฟน ญาติพี่น้องที่อยู่บ้านเดียวกัน · ผู้เช่า — และปุ่มเปิดหน้ายืนยันสถานะ (เหตุผลที่พิมพ์ด้านล่างจะแสดงในข้อความด้วย)</div></div>' : '') +
-                '<div><label class="block text-xs font-bold text-slate-600 mb-1.5">หมายเหตุ' + (isApprove ? ' (ไม่บังคับ)' : ' (แนะนำให้ระบุเหตุผล — ส่งให้สมาชิกทาง LINE)') + '</label>' +
+                (isApprove ? ownerClaimApproveWarnHtml(r) : '') +
+                '<div><label class="block text-xs font-bold text-slate-600 mb-1.5">หมายเหตุ' + (isApprove ? (needReason ? ' (บังคับ — อนุมัติทั้งที่ชื่อไม่ตรงโฉนด)' : ' (ไม่บังคับ)') : ' (แนะนำให้ระบุเหตุผล — ส่งให้สมาชิกทาง LINE)') + '</label>' +
                 '<textarea id="oc-remark" rows="3" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm resize-none"></textarea></div>' +
                 notifyToggleHtml('oc-notify', 'ให้สมาชิก') +
                 '<div class="flex gap-2 pt-2">' +
@@ -20129,12 +20153,20 @@ const CAR_PER_PAGE = 30;
             if (!r) return;
             const btn = document.getElementById('oc-submit');
             if (btn) { if (btn.disabled) return; btn.disabled = true; }
+            const riskNeedsReason = decision === 'approved' && !!r.name_mismatch_flag;
+            if (riskNeedsReason && !(document.getElementById('oc-remark')?.value || '').trim()) {
+                if (btn) btn.disabled = false;
+                showToast('⚠️ อนุมัติทั้งที่ชื่อไม่ตรงโฉนด ต้องระบุเหตุผลในช่องหมายเหตุ', 'error');
+                return;
+            }
             try {
                 const res = await fetch(`${API_BASE_URL}/api/admin/audience/owner_name_claim_review`, {
                     method: 'POST', headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
                         id: r.id, decision,
                         adminRemark: document.getElementById('oc-remark')?.value?.trim() || null,
+                        confirmRisk: riskNeedsReason ? true : undefined,
+                        overrideSlot: decision === 'approved' && document.getElementById('oc-override-slot')?.checked ? true : undefined,
                         registryMode: document.getElementById('oc-registry-mode')?.value || 'none',
                         unlockMember: decision === 'rejected' ? !!document.getElementById('oc-unlock')?.checked : undefined,
                         downgradeTo: decision === 'rejected' ? (document.getElementById('oc-downgrade')?.value || undefined) : undefined,
