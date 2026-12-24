@@ -14545,6 +14545,78 @@ async function updateAllUserProfiles() {
             closeModal();
         }
 
+        // ═══ 🎭 โปรไฟล์ผู้ส่งของข้อความตอบกลับ/อนุมัติ — NOTIFY-SENDER-UI ═══
+        let nsmD = null;
+        function nsmOptions(sel) {
+            const d = nsmD; const o = [];
+            o.push(['default', 'ค่าเริ่มต้น — ชื่อ/ไอคอนของ LINE OA']);
+            d.builtin.forEach(b => o.push([b.key, b.label + ' (' + b.name + ')']));
+            d.profiles.forEach(p => o.push(['sp:' + p.sender_key, 'Sender: ' + p.name]));
+            if (sel && !o.some(x => x[0] === sel)) o.push([sel, '⚠️ ไม่พบโปรไฟล์ที่เลือกไว้ (' + sel.replace('sp:', '') + ')']);
+            return o.map(x => '<option value="' + escapeHtml(x[0]) + '"' + (x[0] === sel ? ' selected' : '') + '>' + escapeHtml(x[1]) + '</option>').join('');
+        }
+        function nsmPreviewOf(v) {
+            const d = nsmD;
+            if (v === 'default') return { name: d.oa_name || 'LINE OA', icon: '' , def: true };
+            const b = d.builtin.find(x => x.key === v); if (b) return { name: b.name, icon: b.iconUrl || '' };
+            const p = d.profiles.find(x => 'sp:' + x.sender_key === v); if (p) return { name: p.name, icon: p.icon_url || '' };
+            return { name: '—', icon: '' };
+        }
+        function nsmPrevHtml(v) {
+            const p = nsmPreviewOf(v);
+            const ico = p.icon ? '<img src="' + escapeHtml(p.icon) + '" class="w-7 h-7 rounded-full object-cover bg-slate-100" onerror="this.style.visibility=\'hidden\'">' : '<span class="w-7 h-7 rounded-full bg-slate-200 text-slate-500 text-[10px] font-bold flex items-center justify-center">' + (p.def ? 'OA' : '?') + '</span>';
+            return ico + '<span class="text-xs text-slate-600 truncate">' + escapeHtml(p.name) + (p.def ? ' <span class="text-slate-400">(เหมือนเดิม)</span>' : '') + '</span>';
+        }
+        function nsmRender() {
+            const d = nsmD, el = document.getElementById('nsm-card'); if (!el) return;
+            el.innerHTML = '<div class="glass rounded-3xl p-5 mb-5" data-testid="nsm-body">' +
+                '<div class="font-bold text-slate-800 flex items-center gap-2"><i data-lucide="message-circle-heart" class="w-5 h-5 text-cyan-600"></i>โปรไฟล์ผู้ส่งของข้อความตอบกลับ / อนุมัติ</div>' +
+                '<div class="text-xs text-slate-500 mt-1 mb-4">เลือกว่าข้อความที่ระบบส่งถึงลูกบ้านในแต่ละเรื่อง จะแสดงชื่อ-ไอคอนผู้ส่งเป็นใคร เหมือนข้อความของบอท/แอดมินในแชท · ไม่เลือก = แสดงเป็น LINE OA เหมือนเดิม · ไม่มีผลกับโควตาข้อความ</div>' +
+                '<div class="space-y-2">' + d.topics.map(t =>
+                    '<div class="grid grid-cols-1 md:grid-cols-12 gap-2 items-center rounded-2xl border border-slate-100 p-3" data-testid="nsm-row-' + t.key + '">' +
+                    '<div class="md:col-span-4"><div class="font-bold text-sm text-slate-800">' + escapeHtml(t.label) + '</div><div class="text-[11px] text-slate-400">' + escapeHtml(t.hint) + '</div></div>' +
+                    '<div class="md:col-span-4"><select data-testid="nsm-sel-' + t.key + '" onchange="nsmChange(\'' + t.key + '\',this.value)" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm bg-white">' + nsmOptions(t.value) + '</select></div>' +
+                    '<div class="md:col-span-2 flex items-center gap-2 min-w-0" id="nsm-prev-' + t.key + '" data-testid="nsm-prev-' + t.key + '">' + nsmPrevHtml(t.value) + '</div>' +
+                    '<div class="md:col-span-2 text-right"><button data-testid="nsm-test-' + t.key + '" onclick="nsmTest(\'' + t.key + '\',this)" class="px-3 py-1.5 bg-cyan-100 hover:bg-cyan-200 text-cyan-700 rounded-xl text-xs font-bold">ส่งทดสอบถึงฉัน</button></div></div>').join('') + '</div>' +
+                '<div class="flex justify-between items-center flex-wrap gap-2 mt-4"><div class="text-[11px] text-slate-400">"ส่งทดสอบ" จะส่งข้อความ 1 ข้อความเข้า LINE ของคุณเอง (นับโควตา 1 ข้อความ) · ถ้า LINE ไม่ยอมรับไอคอน ระบบจะส่งแบบไม่มี sender ให้อัตโนมัติ</div>' +
+                '<button data-testid="nsm-save" onclick="nsmSave(this)" class="px-5 py-2 bg-cyan-600 hover:bg-cyan-700 text-white rounded-2xl font-bold text-sm">💾 บันทึก</button></div></div>';
+            if (window.lucide) lucide.createIcons();
+        }
+        function nsmChange(key, v) {
+            const t = nsmD.topics.find(x => x.key === key); if (t) { t.value = v; t.missing = false; }
+            const p = document.getElementById('nsm-prev-' + key); if (p) p.innerHTML = nsmPrevHtml(v);
+        }
+        async function nsmLoad() {
+            const el = document.getElementById('nsm-card'); if (!el) return;
+            try {
+                const res = await fetch(`${API_BASE_URL}/api/admin/audience/notify_sender_get`);
+                const d = await res.json(); if (!res.ok) throw new Error(d.error || 'โหลดล้มเหลว');
+                nsmD = d; nsmRender();
+            } catch (e) { el.innerHTML = '<div class="glass rounded-3xl p-4 mb-5 text-rose-500 text-sm" data-testid="nsm-error">❌ ' + escapeHtml(e.message) + '</div>'; }
+        }
+        async function nsmSave(btn) {
+            btn.disabled = true;
+            try {
+                const map = {}; nsmD.topics.forEach(t => { map[t.key] = t.value; });
+                const res = await fetch(`${API_BASE_URL}/api/admin/audience/notify_sender_save`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ map }) });
+                const d = await res.json().catch(() => ({}));
+                if (!res.ok) throw new Error(d.error || 'บันทึกไม่สำเร็จ');
+                showToast('✅ บันทึกโปรไฟล์ผู้ส่งแล้ว — มีผลกับข้อความถัดไปทันที', 'success');
+            } catch (e) { showToast('❌ ' + e.message, 'error'); }
+            btn.disabled = false;
+        }
+        async function nsmTest(key, btn) {
+            const t = nsmD.topics.find(x => x.key === key); if (!t) return;
+            btn.disabled = true;
+            try {
+                const res = await fetch(`${API_BASE_URL}/api/admin/audience/notify_sender_test`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ choice: t.value }) });
+                const d = await res.json().catch(() => ({}));
+                if (!res.ok || d.ok === false) throw new Error(d.error || 'ส่งทดสอบไม่สำเร็จ');
+                showToast('📨 ส่งทดสอบแล้ว — เปิดดูใน LINE ของคุณ', 'success');
+            } catch (e) { showToast('❌ ' + e.message, 'error'); }
+            btn.disabled = false;
+        }
+
         async function renderSenderProfilesView() {
             document.getElementById('content-area').innerHTML =
                 '<div class="slide-in p-2">' +
@@ -14559,9 +14631,11 @@ async function updateAllUserProfiles() {
                 '<div class="bg-amber-50 border border-amber-200 rounded-2xl p-4 text-xs text-amber-700 mb-5 flex gap-2">' +
                 '<i data-lucide="info" class="w-4 h-4 flex-shrink-0 mt-0.5"></i>' +
                 '<div>ชื่อ Sender ต้องไม่เกิน <b>20 ตัวอักษร</b> (ข้อจำกัดของ LINE) · Sender ที่สร้างแล้วจะเลือกใช้ได้ทั้งในหน้า Narrowcast และ ตั้งเวลาส่งข้อความ</div></div>' +
+                '<div id="nsm-card"></div>' +
                 '<div id="sender-profiles-list" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>' +
                 '</div>';
             lucide.createIcons();
+            nsmD = null; nsmLoad();
             await loadSenderProfilesList();
         }
 
