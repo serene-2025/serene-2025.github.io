@@ -2073,10 +2073,10 @@ body::before {
 // ══════════════════════════════════════════════════════
 // CONFIG — ต้องอยู่บนสุดก่อนทุก function
 // ══════════════════════════════════════════════════════
-const SUPABASE_URL  = 'https://zmdywddraaeegzkvpwsw.supabase.co';
-const SUPABASE_KEY  = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InptZHl3ZGRyYWFlZWd6a3Zwd3N3Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQxMzM5NTQsImV4cCI6MjA5OTcwOTk1NH0.xD1MIAH7IGSg6oGDbf11MxgbzHlH4LDkIXSq08Xx0XU';
-const TG_TOKEN      = '7708637309:AAHU2swP8U67XVWITdjsxjQoqiXIL9KbBJs';
-const TG_CHAT_ID    = '7585120244';
+const SUPABASE_URL  = 'https://kiumelolsilduqnvrekf.supabase.co';
+const SUPABASE_KEY  = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImtpdW1lbG9sc2lsZHVxbnZyZWtmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NTcwODUyNzYsImV4cCI6MjA3MjY2MTI3Nn0.3hCFJiDrkgNJQEggS8MkRnxlhvqIMAax_a73NJq14gU';
+// 🔒 Telegram: ไม่เก็บ bot token / chat id ในหน้านี้อีกแล้ว — ส่งผ่านเซิร์ฟเวอร์ (route agents_telegram_send) ซึ่งใช้ช่องทาง Telegram ที่ตั้งไว้ฝั่งเซิร์ฟเวอร์
+const AG_API_URL = `${SUPABASE_URL}/functions/v1/line-webhook/api/admin/audience`;
 const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 const LINE_INSIGHTS_URL = `${SUPABASE_URL}/functions/v1/line-webhook/api/admin/line_insights`;
 
@@ -3912,15 +3912,36 @@ function setText(id, val, cls) {
   if (cls) el.className = 'metric-value ' + cls;
 }
 
+// ส่งสรุปเข้า Telegram ผ่านเซิร์ฟเวอร์ — ต้องล็อกอินแอดมินด้วย LINE (LIFF) เพื่อพิสูจน์ตัวตน
+let _agLiffReady = false;
+async function agAdminAuth() {
+  if (!window.liff) {
+    await new Promise((resolve, reject) => {
+      const sc = document.createElement('script');
+      sc.src = 'https://static.line-scdn.net/liff/edge/2/sdk.js';
+      sc.onload = resolve; sc.onerror = () => reject(new Error('โหลด LINE LIFF ไม่สำเร็จ'));
+      document.head.appendChild(sc);
+    });
+  }
+  const cfg = window.APP_CONFIG || {};
+  const liffId = cfg.MINI_APP_ID || (cfg.LIFF_FALLBACK && cfg.LIFF_FALLBACK.admin) || '2009815540-mD9OJXZa';
+  if (!_agLiffReady) { await liff.init({ liffId, withLoginOnExternalBrowser: true }); _agLiffReady = true; }
+  if (!liff.isLoggedIn()) { liff.login({ redirectUri: location.href }); throw new Error('กำลังพาไปล็อกอินด้วย LINE — ล็อกอินแล้วกดส่งอีกครั้ง'); }
+  const prof = await liff.getProfile();
+  return { uid: prof.userId, token: liff.getAccessToken() || '' };
+}
 async function sendTelegram(text) {
   try {
-    await fetch(`https://api.telegram.org/bot${TG_TOKEN}/sendMessage`, {
+    const a = await agAdminAuth();
+    const res = await fetch(`${AG_API_URL}/agents_telegram_send`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chat_id: TG_CHAT_ID, text, parse_mode: 'HTML' })
+      headers: { 'Content-Type': 'application/json', 'apikey': SUPABASE_KEY, 'Authorization': `Bearer ${SUPABASE_KEY}`, 'x-admin-uid': a.uid, 'x-line-token': a.token },
+      body: JSON.stringify({ text })
     });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok || d.ok === false) { console.warn('sendTelegram:', d.error || res.status); return false; }
     return true;
-  } catch { return false; }
+  } catch (e) { console.warn('sendTelegram:', e && e.message); return false; }
 }
 
 function nowBKK() {
@@ -4403,8 +4424,7 @@ window.addEventListener('load', () => {
   initTypingAnimations();
   setInterval(initDayNight, 60000);
   setTimeout(runAllAgents, 800);
-  setTimeout(loadAllPanels, 2000);
-  setInterval(loadAllPanels, 60000);
+  setTimeout(loadAllPanels, 2000);   // โหลดครั้งเดียวตอนเปิดหน้า — ไม่ auto-refresh ทุก 60 วิแล้ว (กดปุ่ม "รัน All Agents" เพื่ออัปเดต)
 });
 
 // ══════════════════════════════════════════════════════
