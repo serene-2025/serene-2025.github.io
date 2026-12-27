@@ -388,6 +388,12 @@
         let currentView = 'keywords';
         let isSidebarOpen = false;
         let currentKeywords = [];
+        let daiTitleCol = null;   // 🏷️ มีคอลัมน์ dataai.title (หัวข้อสำหรับแอดมิน) หรือยัง — null = ยังไม่ตรวจ (รัน migration_dataai_title.sql)
+        async function daiProbeTitle() {
+            if (daiTitleCol !== null) return daiTitleCol;
+            try { const pr = await supabaseClient.from('dataai').select('title').limit(1); daiTitleCol = !pr.error; } catch (_) { daiTitleCol = false; }
+            return daiTitleCol;
+        }
         let kwTitleCol = null;   // 🏷️ มีคอลัมน์ keywords.title (หัวข้อสำหรับแอดมิน) หรือยัง — null = ยังไม่ตรวจ · false = ยังไม่รัน migration_keyword_title.sql
         let editingDataAiId = null;
 
@@ -3695,6 +3701,7 @@ if (viewName === 'dashboard') await renderDashboardView();
             else if (currentView === 'permissions') renderPermissionsTable();
             else if (currentView === 'richmenus') renderRichMenusTable();
             else if (currentView === 'groups') renderGroupsTable();
+            else if (currentView === 'dataai') renderDataAIView();
             else if (currentView === 'storage') fetchAndRenderFiles();
         }
 
@@ -3707,6 +3714,7 @@ if (viewName === 'dashboard') await renderDashboardView();
             else if (currentView === 'permissions') renderPermissionsTable();
             else if (currentView === 'richmenus') renderRichMenusTable();
             else if (currentView === 'groups') renderGroupsTable();
+            else if (currentView === 'dataai') renderDataAIView();
             // Note: Storage doesn't have local pagination implemented yet.
         }
 
@@ -9639,8 +9647,12 @@ async function updateAllUserProfiles() {
             const from = (currentPage - 1) * ITEMS_PER_PAGE;
             const to = from + ITEMS_PER_PAGE - 1;
 
+            await daiProbeTitle();
             let query = supabaseClient.from('dataai').select('*', { count: 'exact' }).order('created_at', { ascending: false });
-            if (searchQuery) query = query.ilike('content', `%${searchQuery}%`);
+            if (searchQuery) {
+                const sq = String(searchQuery).replace(/[,()*]/g, ' ').trim();   // , ( ) * ทำให้ตัวกรอง or() ของ PostgREST พัง
+                query = daiTitleCol ? query.or(`content.ilike.%${sq}%,title.ilike.%${sq}%`) : query.ilike('content', `%${searchQuery}%`);
+            }
             if (!window._daiShowExpired) {
                 // แสดงเฉพาะที่ยังไม่หมดอายุ หรือไม่มีวันหมดอายุ
                 query = query.or(`expires_at.is.null,expires_at.gt.${new Date().toISOString()}`);
@@ -9667,10 +9679,10 @@ async function updateAllUserProfiles() {
                         <div class="flex gap-2">
                             <div class="relative group">
                                 <i data-lucide="search" class="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400"></i>
-                                <input type="text" placeholder="ค้นหาเนื้อหา..." onkeydown="if(event.key === 'Enter') handleSearch(this.value)" value="${searchQuery}"
+                                <input type="text" id="dai-search-input" data-testid="dai-search-input" placeholder="${daiTitleCol ? 'ค้นหาหัวข้อ / เนื้อหา...' : 'ค้นหาเนื้อหา...'}" onkeydown="if(event.key === 'Enter') handleSearch(this.value)" value="${escapeHtml(searchQuery)}"
                                     class="pl-12 pr-5 py-3 border-0 rounded-2xl w-full sm:w-60 bg-white/70 shadow-sm ring-1 ring-slate-200 focus:ring-2 focus:ring-fuchsia-500 outline-none" />
                             </div>
-                            <button onclick="handleSearch(document.querySelector('input[placeholder=\\'ค้นหาเนื้อหา...\\']').value)" class="px-4 py-3 bg-fuchsia-50 text-fuchsia-600 rounded-2xl font-semibold hover:bg-fuchsia-100 transition-colors"><i data-lucide="search" class="w-5 h-5"></i></button>
+                            <button onclick="handleSearch(document.getElementById('dai-search-input').value)" class="px-4 py-3 bg-fuchsia-50 text-fuchsia-600 rounded-2xl font-semibold hover:bg-fuchsia-100 transition-colors"><i data-lucide="search" class="w-5 h-5"></i></button>
                         </div>
                         <button onclick="openDataAIModal()" class="bg-fuchsia-600 hover:bg-fuchsia-700 text-white px-6 py-3 rounded-2xl flex items-center justify-center gap-2 font-bold shadow-lg transition-all active:scale-95 whitespace-nowrap">
                             <i data-lucide="plus" class="w-5 h-5"></i> เพิ่มความรู้
@@ -9681,6 +9693,7 @@ async function updateAllUserProfiles() {
                     </div>
                 </div>
 
+                ${daiTitleCol === false ? '<div data-testid="dai-title-missing" class="mb-4 px-4 py-3 rounded-2xl border bg-amber-50 border-amber-200 text-amber-800 text-sm">🏷️ ยังไม่ได้เพิ่มช่อง <b>หัวข้อ</b> ในฐานข้อมูล — รัน <code class="bg-white/70 px-1 rounded">migration_dataai_title.sql</code> ใน Supabase หนึ่งครั้ง (ระหว่างนี้ใช้งานเดิมได้ตามปกติ แต่หัวข้อจะยังบันทึกไม่ได้)</div>' : ''}
                 <div id="dataai-embed-bar" class="hidden"></div>
 
                 <div class="glass rounded-3xl overflow-hidden slide-in border-0 shadow-xl">
@@ -9705,6 +9718,7 @@ async function updateAllUserProfiles() {
                     html += `
                         <tr class="table-row-hover transition-all hover:bg-fuchsia-50/30 cursor-pointer ${expiryBadge.expired ? 'opacity-50' : ''}" onclick="openDataAIModal('${fullTextStr}')">
                             <td class="px-8 py-5">
+                                ${daiTitleHtml(item)}
                                 <div class="text-sm text-slate-700 whitespace-pre-wrap leading-relaxed">${shortText}</div>
                                 <div class="flex items-center gap-3 mt-2 flex-wrap">
                                     <div class="text-[10px] text-slate-400 font-mono flex items-center gap-1"><i data-lucide="clock" class="w-3 h-3"></i> อัปเดตเมื่อ: ${formatThaiDateTime(item.created_at)}</div>
@@ -9728,6 +9742,7 @@ async function updateAllUserProfiles() {
                     const expiryBadge = daiExpiryBadge(item.expires_at);
                     html += `
                         <div class="p-5 bg-white hover:bg-gray-50 transition-colors ${expiryBadge.expired ? 'opacity-50' : ''}" onclick="openDataAIModal('${fullTextStr}')">
+                            ${daiTitleHtml(item)}
                             <div class="text-sm text-slate-700 whitespace-pre-wrap leading-relaxed mb-2">${shortText}</div>
                             ${expiryBadge.html ? `<div class="mb-2">${expiryBadge.html}</div>` : ''}
                             <div class="flex justify-between items-center border-t border-gray-50 pt-3">
@@ -9754,16 +9769,24 @@ async function updateAllUserProfiles() {
             refreshDataAiEmbedBar();   // แถบสถานะดัชนีค้นหา (กี่รายการที่ AI ยังค้นไม่เจอ)
         }
 
+        // 🏷️ หัวข้อของความรู้ (เฉพาะแอดมินเห็น) — ไว้บอกว่าข้อความยาว ๆ นี้เกี่ยวกับเรื่องอะไร
+        function daiTitleHtml(item) {
+            if (!item || !item.title) return '';
+            return `<div data-testid="dai-title-${item.id}" class="text-[15px] font-bold text-slate-800 leading-snug flex items-start gap-1.5 mb-1.5"><i data-lucide="tag" class="w-4 h-4 text-fuchsia-500 mt-0.5 shrink-0"></i><span class="break-words min-w-0">${escapeHtml(item.title)}</span></div>`;
+        }
+
         function openDataAIModal(encodedData = null) {
             editingDataAiId = null;
             let content = '';
             let expiresAt = '';
+            let itemTitle = '';
             let title = 'เพิ่มคลังความรู้ใหม่';
 
             if (encodedData) {
                 const data = JSON.parse(decodeURIComponent(encodedData));
                 editingDataAiId = data.id;
                 content = data.content;
+                itemTitle = data.title || '';
                 expiresAt = dtLocalValue(data.expires_at);
                 title = 'แก้ไขคลังความรู้';
             }
@@ -9774,6 +9797,12 @@ async function updateAllUserProfiles() {
                     <div class="p-4 bg-fuchsia-50/50 border border-fuchsia-100 rounded-2xl text-sm text-fuchsia-800 flex gap-3 shadow-sm mb-4">
                         <i data-lucide="info" class="w-5 h-5 shrink-0"></i>
                         <div>พิมพ์ข้อมูล ข้อบังคับ หรือประกาศที่ต้องการให้ AI จดจำ เพื่อใช้ตอบคำถามลูกบ้าน</div>
+                    </div>
+                    <div>
+                        <label for="dai-title-input" class="block text-sm font-bold text-slate-700 mb-2">หัวข้อ <span class="text-slate-400 font-normal">(ไม่บังคับ — ให้แอดมินดูว่าอันนี้เกี่ยวกับอะไร)</span></label>
+                        <input type="text" id="dai-title-input" name="title" data-testid="dai-title-input" maxlength="80" value="${escapeHtml(itemTitle)}" placeholder="เช่น กฎหมายสุนัขกัด · ค่าส่วนกลางและเบี้ยปรับ · เวลาทำการสำนักงาน"
+                            class="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm bg-white shadow-sm outline-none focus:ring-2 focus:ring-fuchsia-500 focus:border-fuchsia-500 transition">
+                        <p class="text-[11px] text-slate-400 mt-1.5 flex items-center gap-1"><i data-lucide="eye-off" class="w-3 h-3"></i> แสดงเฉพาะในหน้าแอดมิน · ลูกบ้านไม่เห็น · AI ไม่ใช้หัวข้อนี้ตอบ · ค้นหาจากช่องค้นหาด้านบนได้</p>
                     </div>
                     <div>
                         <label class="block text-sm font-bold text-slate-700 mb-2">เนื้อหาความรู้</label>
@@ -9800,6 +9829,7 @@ async function updateAllUserProfiles() {
                 </form>
             `;
             document.getElementById('dataaiForm').onsubmit = handleDataAISubmit;
+            daiProbeTitle();
             openModal();
             lucide.createIcons();
         }
@@ -9906,18 +9936,32 @@ async function updateAllUserProfiles() {
             const expiresRaw = e.target.expires_at.value;
             const expires_at = expiresRaw ? new Date(expiresRaw).toISOString() : null;
 
-            let error;
-            if (editingDataAiId) {
-                // เนื้อหาเปลี่ยน → ล้าง embedding เดิม เพื่อให้สร้างใหม่ตรงกับเนื้อหาล่าสุด
-                const { error: err } = await supabaseClient.from('dataai').update({ content, expires_at, embedding: null }).eq('id', editingDataAiId);
-                error = err;
-            } else {
-                const { error: err } = await supabaseClient.from('dataai').insert([{ content, expires_at }]);
-                error = err;
+            const titleVal = String((e.target.title && e.target.title.value) || '').trim().slice(0, 80);
+            await daiProbeTitle();
+            const save = async (withTitle) => {
+                if (editingDataAiId) {
+                    // เนื้อหาเปลี่ยน → ล้าง embedding เดิม เพื่อให้สร้างใหม่ตรงกับเนื้อหาล่าสุด
+                    const pl = { content, expires_at, embedding: null };
+                    if (withTitle) pl.title = titleVal || null;   // ล้างหัวข้อได้ถ้าเว้นว่าง
+                    return (await supabaseClient.from('dataai').update(pl).eq('id', editingDataAiId)).error;
+                }
+                const pl = { content, expires_at };
+                if (withTitle && titleVal) pl.title = titleVal;
+                return (await supabaseClient.from('dataai').insert([pl])).error;
+            };
+            let titleDropped = (daiTitleCol === false && !!titleVal);   // พิมพ์หัวข้อแต่ฐานข้อมูลยังไม่มีคอลัมน์ → แจ้งหลังบันทึก
+            let error = await save(daiTitleCol !== false);
+            if (error && daiTitleCol !== false && /title/i.test(String(error.message || '')) && /column|schema cache|PGRST204|42703/i.test(String(error.code || '') + ' ' + String(error.message || ''))) {
+                // ยังไม่ได้รัน migration_dataai_title.sql → บันทึกเนื้อหาให้ก่อน ไม่ให้งานหาย
+                daiTitleCol = false; titleDropped = !!titleVal;
+                error = await save(false);
             }
 
             if (error) { showToast(error.message, 'error'); setBtnLoading(btn, false); } 
-            else { showToast('บันทึกความรู้ AI สำเร็จ', 'success'); closeModal(); renderDataAIView(); embedAfterSave(); }
+            else {
+                showToast('บันทึกความรู้ AI สำเร็จ', 'success'); closeModal(); renderDataAIView(); embedAfterSave();
+                if (titleDropped) setTimeout(() => showToast('บันทึกเนื้อหาแล้ว แต่ยังไม่ได้เก็บ "หัวข้อ" — ต้องรัน migration_dataai_title.sql ในฐานข้อมูลก่อน', 'warning'), 600);
+            }
         }
 
         async function deleteDataAI(id) {
@@ -10924,7 +10968,10 @@ async function updateAllUserProfiles() {
             setBtnLoading(btn, true);
 
             // รวมคำถาม+คำตอบเป็น content เดียว (dataai มีแค่ column content)
-            const { error: insErr } = await supabaseClient.from('dataai').insert({ content: `Q: ${question}\nA: ${answer}` });
+            await daiProbeTitle();
+            const gapRow = { content: `Q: ${question}\nA: ${answer}` };
+            if (daiTitleCol) gapRow.title = question.slice(0, 80);   // ใช้คำถามเป็นหัวข้อให้อัตโนมัติ
+            const { error: insErr } = await supabaseClient.from('dataai').insert(gapRow);
             if (insErr) { setBtnLoading(btn, false); return showToast(insErr.message, 'error'); }
 
             const allBox = document.getElementById('gap-kb-all');
